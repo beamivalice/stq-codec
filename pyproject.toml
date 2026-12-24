@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stq-codec"
+version = "1.0.0"
+description = "Reference Python codec, Lean 4 formal proofs, and specification for STQ (Sushi Trellis Quant) PAIR1 and SPEC1"
+readme = "README.md"
+license = { text = "LicenseRef-MITNC-1.0" }
+authors = [{ name = "Theinruj Toranavikrai" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["stq_codec*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

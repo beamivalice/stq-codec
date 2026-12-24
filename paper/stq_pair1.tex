@@ -1,0 +1,540 @@
+\documentclass[11pt,letterpaper]{article}
+
+% Clean arXiv-standard typography and packages (100% TeX Live / arXiv compatible)
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage[numbers,sort&compress]{natbib}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=green!45!black,
+  urlcolor=blue!60!black,
+  pdftitle={STQ-PAIR1: Hardware-Co-Designed 2-D Trellis Quantization with Zero-Clamp INT8 Matrix Transcoding and Rate-Specialized SIMD Decoding},
+  pdfauthor={Theinruj Toranavikrai}
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\newtheorem{definition}{Definition}
+
+\lstdefinelanguage{Metal}{
+  morekeywords={template,uint,uint2,uint4,ulong,ushort,uchar4,half,half2,half4,float,float2,float4,int8_t,int32_t,const,constexpr,static,inline,device,thread,threadgroup,return,if,else,switch,case,struct,bool,as_type,extract_bits,simd_shuffle_rotate_up,simd_broadcast},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/}
+}
+\lstset{
+  language=Metal,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{gray!70!black}\itshape,
+  frame=single,
+  rulecolor=\color{gray!35},
+  backgroundcolor=\color{gray!4},
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  aboveskip=6pt,
+  belowskip=6pt
+}
+
+\newcommand{\hadd}{\operatorname{hadd}}
+\newcommand{\rotl}{\operatorname{rotl}_{32}}
+\newcommand{\fma}{\operatorname{fma}_{\mathrm{f16}}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\textbf{STQ-PAIR1: Hardware-Co-Designed 2-D Trellis Quantization with Zero-Clamp INT8 Matrix Transcoding and Rate-Specialized SIMD Decoding}}
+
+\author{
+  Theinruj Toranavikrai \\
+  Sushi Project \\
+  \texttt{my.beam@gmail.com}
+}
+
+\date{December 24, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Trellis-based post-training quantization (QTIP, EXL3) achieves substantially lower distortion than scalar and affine quantizers below 4 bits per weight (bpw), enabling frontier Mixture-of-Experts (MoE) language models to run locally within tight memory budgets. However, existing trellis codebooks (\code{MUL1}, \code{MCG}) incur heavy per-weight integer arithmetic and bitstream extraction costs, turning memory-bandwidth-bound autoregressive decoding into an ALU-bound bottleneck on modern wide-bandwidth GPUs, while FP16/BF16 weight reconstruction leaves half of the peak compute of INT8 hardware matrix accelerators unused during prefill and batched verification.
+
+We present \textbf{Sushi Trellis Quant (STQ)} and its two-dimensional pair codec \textbf{PAIR1}, a hardware-co-designed trellis quantization format and execution stack. First, STQ eliminates the exponent-insertion \code{XOR} of \code{MCG}, keeping masked FP16 halves in low exponent binades ($\text{exp} \le 3$) and folding the exact $2^{12}$ normalization factor out of inner accumulation loops. Second, \code{PAIR1} decodes two adjacent weights $(w_{2j}, w_{2j+1}) \in \mathbb{R}^2$ from a single odd-position sliding window via one 32-bit modular multiply and a 64-bit funnel-shift rotation, halving both bitstream extractions and integer multiplications per weight while supporting a zero-storage-overhead mixed \code{16+18}-bit trellis window. Third, we prove that \code{PAIR1}'s bitmask geometry yields an exact, statically known weight ceiling $M_{\max}(n)$ across all $2^{16}$ and $2^{18}$ states, enabling a \emph{direct algebraic transcode} from unscaled trellis weights to packed two's-complement \code{int8} via a single magic-bias FP16 FMA ($\text{bias} = 0.375\text{h} = \code{0x3600}$) and register byte-swizzle---requiring zero BF16 conversion, zero dynamic reductions, zero clamping, and zero overflow---doubling matrix-unit throughput on INT8 accelerators. Fourth, we introduce a 4-group rate-specialized $M{=}1$ SIMD decode shortcut using cross-lane shuffle wraparound and page-aligned \code{pair\_major} tiles, and replace EXL3's single global constant with immutable, SHA-256-pinned per-rate $K$-tables supporting $n/16$ fractional bitrates and per-expert rate groups.
+
+Across 1.5--2.625\,bpw, \code{PAIR1} outperforms EXL3 \code{MCG} in both reconstruction MSRE ($-0.16\%$ to $-1.13\%$) and controlled $M{=}1$ codec ablation latency ($-8\%$ to $-15.9\%$ on Apple M5 Max; $-8.6\%$ to $-14.9\%$ on M1 Max), while its sibling scalar codec \code{SPEC1} beats \code{MCG} across all rates $K \in [1.0, 8.0]$ ($-0.7\%$ to $-10.9\%$ MSRE). On Apple M5 Max/Ultra, direct INT8 NAX transcoding reaches 103.7\,TOPS end-to-end on dense projections and up to 5,760\,tok/s prefill on DeepSeek-V4.1-Flash 2.7\,bpw, while current \code{v1.11.2} 4-group $M{=}1$ and Metal~4 NAX kernels add $+2.6\%$ to $+6.0\%$ decode and $+4.7\%$ to $+13.0\%$ prefill over baseline \code{PAIR1}, allowing 2--2.4\,bpw STQ packs to reach 96--98\% of native 4-bit MXFP4 NAX prefill speed and surpass MXFP4 in decode at roughly half the memory footprint. We formally verify 170 theorems covering bit-extraction bijections, zero-wraparound INT8 transcoding, INT32 accumulator bounds, and Hadamard butterflies in Lean~4 with zero \code{sorry} and zero custom axioms. Adopted natively by both Sushi (Apple Silicon) and Basalt (NVIDIA CUDA), STQ has surpassed 3.04~million verified Hugging Face downloads across 88 repositories within 17 days of Basalt's STQ launch. Standalone Python reference code and repository-agnostic Lean~4 proofs are publicly available at \url{https://github.com/beamivalice/stq-codec}.
+\end{abstract}
+
+% ==============================================================================
+\section{Introduction}
+% ==============================================================================
+
+Running frontier large language models (LLMs) and large sparse Mixture-of-Experts (MoE) architectures (35B--422B parameters) on local workstations and consumer GPUs requires aggressive weight compression below 4 bits per weight (bpw). Scalar and group-wise affine quantizers (e.g., 4-bit RTN, GPTQ~\citep{frantar2022gptq}, AWQ~\citep{lin2024awq}, GGUF K-quants, MXFP4) decode with minimal arithmetic, but their distortion degrades sharply below $\sim 3.5$\,bpw because independent scalar rounding cannot approach the Gaussian vector rate-distortion bound.
+
+Incoherence-processed trellis quantization---pioneered by QTIP~\citep{tseng2024qtip} and popularized for practical serving by EXL3~\citep{exl3}---bridges this quality gap. By sandwiching each weight matrix between randomized orthogonal Hadamard transforms ($H_{128}$), applying LDLQ error feedback~\citep{chee2023quip}, and searching a $W$-bit sliding-window shift-register trellis via Viterbi dynamic programming, trellis quantization achieves $5$--$6.5\times$ lower KL divergence (KLD) against full-precision teachers than uncalibrated 4-bit affine quantization at equal bitrate, and maintains strong reasoning quality down to 1.75--2.75\,bpw.
+
+Despite its information-theoretic elegance, deploying EXL3 on modern local accelerators revealed two fundamental hardware bottlenecks:
+\begin{enumerate}
+  \item \textbf{Autoregressive decode ($M{=}1$) becomes ALU-bound.} Single-token generation is ideally limited by DRAM read bandwidth (540--800\,GB/s on Apple M5 Max/Ultra; 500--1,800\,GB/s on NVIDIA Ada/Blackwell GPUs). Yet EXL3's \code{MUL1} codebook executes $\sim 20$ integer/FP16 operations per weight pair, and even its leaner \code{MCG} codebook executes 8 core ALU ops plus two separate bitstream extractions per pair. At $K \le 3$\,bpw, shader ALU pipelines saturate before memory bandwidth, erasing the latency advantage of smaller weights.
+  \item \textbf{Prefill and batched verification leave $2\times$ matrix compute stranded.} Modern GPU matrix units---Apple M5's Neural Accelerators (NAX, Metal~4 \code{matmul2d}) and NVIDIA Tensor Cores---provide $2\times$ higher MAC throughput in \code{int8}$\times$\code{int8}$\to$\code{int32} than in FP16/BF16. Reconstructing trellis weights to BF16/FP16 wastes half of available matrix compute, while naive post-decode dynamic quantization to \code{int8} (requiring per-tile max-abs reductions, scaling, clamping, and integer casts) negates the speedup.
+\end{enumerate}
+
+In addition, EXL3 fixes a single global hash multiplier and mask across all bitrates, even though the optimal codebook geometry varies markedly between sparse low-rate trellises ($K{=}1.5$\,bpw, 8 candidates/step) and dense high-rate trellises ($K{=}4$--$8$\,bpw, 256+ candidates/step).
+
+To resolve all three limitations simultaneously, we design \textbf{Sushi Trellis Quant (STQ)} and its two-dimensional pair codec \textbf{PAIR1}. Our main contributions are:
+
+\begin{itemize}
+  \item \textbf{XOR-free hash-mask coding with exact $2^{12}$ folding (\code{SPEC1}) and 2-D pair decoding (\code{PAIR1}):} By eliminating \code{MCG}'s exponent \code{XOR} and decoding two adjacent weights $(w_{2j}, w_{2j+1})$ from a single odd-position codeword via one 32-bit multiply and one 64-bit funnel-shift rotation, \code{PAIR1} halves bitstream extractions and integer multiplications per weight. A zero-byte-overhead mixed \code{16+18}-bit trellis window preserves low-rate speed while recovering state memory at $K \ge 3.0$\,bpw (\Cref{sec:codec}).
+  \item \textbf{Direct zero-clamp, zero-BF16 INT8 matrix transcoding:} Exploiting \code{PAIR1}'s exact algebraic bitmask ceiling $M_{\max}(n)$, we transcode unscaled trellis weights directly into two's-complement \code{int8} via a single folded magic-bias FP16 FMA ($\text{bias} = 0.375\text{h} = \code{0x3600}$) and register byte-swizzle (\Cref{sec:int8}).
+  \item \textbf{Rate-specialized 4-group $M{=}1$ SIMD decode shortcut:} Using odd-only window spans, 4 compile-time loader groups (\code{G1}--\code{G4}), cross-lane \code{simd\_shuffle\_rotate\_up} wraparound, and page-aligned \code{pair\_major} tiles, we push $M{=}1$ MoE decoding back toward DRAM bandwidth roofline (\Cref{sec:m1}).
+  \item \textbf{Digest-pinned per-rate $K$-tables, $n/16$ fractional bitrates, and ragged per-expert rate groups:} Replacing EXL3's single global constant with immutable SHA-256-pinned tables costs zero runtime lookup overhead while lowering distortion at every rate and enabling mixed per-expert/per-tensor allocation with only 1.3--3.1\% dispatch overhead (\Cref{sec:tables}).
+  \item \textbf{Machine-checked formal verification and real-world cross-platform adoption:} We prove 170 theorems in Lean~4.37.0 (zero \code{sorry}, zero custom axioms) certifying bit-extraction bijections, zero-wraparound INT8 transcoding, INT32 accumulator safety, and Hadamard butterflies (\Cref{sec:lean}). STQ is deployed across both Apple Silicon (Sushi) and NVIDIA CUDA (Basalt), surpassing 3.04M verified Hugging Face downloads within 17 days of Basalt's STQ release (\Cref{sec:eval}).
+\end{itemize}
+
+% ==============================================================================
+\section{Background and Motivation}
+\label{sec:background}
+% ==============================================================================
+
+\subsection{Incoherence-Processed Trellis Quantization}
+
+Following QuIP\#~\citep{tseng2024quipsharp}, QTIP~\citep{tseng2024qtip}, and EXL3~\citep{exl3}, an STQ-quantized linear projection $W \in \mathbb{R}^{d_{\mathrm{in}} \times d_{\mathrm{out}}}$ (padded to multiples of 128) is represented in an incoherence-rotated inner basis as
+\begin{equation}
+  \widehat{W} = \operatorname{diag}(s_u)\, \mathcal{H}_{128}\, \widetilde{W}\, \mathcal{H}_{128}\, \operatorname{diag}(s_v),
+  \label{eq:hadamard-decomp}
+\end{equation}
+where $\mathcal{H}_{128} = I \otimes (\frac{1}{\sqrt{128}} H_{128})$ applies the normalized 128-point Sylvester Hadamard transform blockwise, $s_u \in \mathbb{F}_{16}^{d_{\mathrm{in}}}$ and $s_v \in \mathbb{F}_{16}^{d_{\mathrm{out}}}$ absorb deterministic random sign flips, per-channel scaling, and the per-tensor global codebook scale $g$ (folded into $s_u$ as $s_u \leftarrow s_u / g$), and $\widetilde{W}$ is partitioned into $16 \times 16$ tiles of $T = 256$ weights.
+
+Because $\mathcal{H}_{128}$ is symmetric and involutive ($\mathcal{H}_{128}^\top = \mathcal{H}_{128}$, $\mathcal{H}_{128}^2 = I$), computing $y = x \widehat{W}$ avoids explicit matrix reconstruction:
+\begin{equation}
+  y = s_v \odot \mathcal{H}_{128}\!\Big(\big(\mathcal{H}_{128}(s_u \odot x)\big)\,\widetilde{W}\Big),
+  \label{eq:online-forward}
+\end{equation}
+where $\mathcal{H}_{128}$ runs in registers via 7 butterfly stages of \code{simd\_shuffle\_xor} at negligible cost.
+
+Inside each $16 \times 16$ tile, the 256 inner weights are ordered by a tensor-core permutation $\pi$ and encoded into a circular bitstream of length $L = 16n$ bits ($n$ packed 16-bit halfwords), yielding nominal bitrate $K = L / 256 = n / 16$\,bpw. Weight $t \in \{0, \dots, 255\}$ maps to the $W$-bit sliding window ending at bit offset
+\begin{equation}
+  e(t) = \left\lfloor \frac{(t+1)\,n}{16} \right\rfloor \pmod{16n},
+  \label{eq:bit-end}
+\end{equation}
+ingesting $k(t) = e(t) - e(t{-}1)$ fresh bits per step. Offline quantization encodes each Hadamard-rotated $16 \times 16$ tile via tail-biting Viterbi search over this circular shift-register trellis~\citep{tseng2024qtip,exl3}.
+
+\subsection{Why EXL3 Hits an ALU Wall}
+
+The inner loop of every inference kernel must extract each weight's $W$-bit codeword $\mathrm{cw}$ from the circular bitstream and evaluate a stateless codebook hash $f(\mathrm{cw}) \in \mathbb{F}_{16}$. EXL3's two standard codebooks are:
+\begin{itemize}
+  \item \textbf{\code{MUL1}:} $p = (\mathrm{cw} \cdot \code{0x83DCD12D}) \bmod 2^{32}$, $s = \sum_{b=0}^{3} ((p \gg 8b) \mathbin{\&} \code{0xFF})$, $h = \operatorname{f16}(\code{0x6400} + s)$, $w = \operatorname{fma}(h, \operatorname{f16}(\code{0x1EEE}), \operatorname{f16}(\code{0xC931}))$. This requires $\approx 20$ core ALU ops per weight pair (\code{2 imul, 6 and, 4 shr, 6 add, 2 fma}) and admits no lean lane-funnel fast path.
+  \item \textbf{\code{MCG}:} $p = (\mathrm{cw} \cdot \code{0xCBAC1FED}) \bmod 2^{32}$, $u = \code{0x3B603B60} \oplus (p \mathbin{\&} \code{0x8FFF8FFF})$, $w = \hadd(u)$, where $\hadd(u) \triangleq \operatorname{f16}(u_{0..15}) +_{\mathrm{f16}} \operatorname{f16}(u_{16..31})$. This cuts decode to 8 core ops per pair (\code{2 imul, 2 and, 2 xor, 2 hadd}, plus \code{+2 and} when $W < 16$), but still performs two bitstream extractions and two 32-bit multiplies per pair.
+\end{itemize}
+
+On high-bandwidth GPUs such as Apple M5 Max ($\sim 540$\,GB/s sustained read) and M5 Ultra ($\sim 768$\,GB/s sustained read), decode GEMVs at $K \in [1.5, 4.0]$ expose every extra integer op: memory fetches and decode ALU do not overlap cleanly, and at $K{=}2$\,bpw on M5 Max, 1\% of decode latency trades against $\approx 0.08$\,bpw of rate-distortion capacity. Meanwhile, on prefill and multi-row speculative verification, reconstructing weights to FP16/BF16 leaves the $2\times$ throughput of INT8 matrix units completely untapped.
+
+% ==============================================================================
+\section{STQ Codebook Architecture}
+\label{sec:codec}
+% ==============================================================================
+
+\subsection{XOR-Free Hash-Mask Decoding and Exact $2^{12}$ Folding (\code{SPEC1})}
+
+Our first observation is that \code{MCG}'s exponent-insertion constant $\code{0x3B603B60}$ is unnecessary. Removing the \code{XOR} entirely yields the per-rate \textbf{Hash-Mask} family (\code{SPEC1}):
+\begin{equation}
+  w_{\mathrm{unscaled}}(\mathrm{cw}) = \hadd\!\big((\mathrm{cw} \cdot M_n \bmod 2^{32}) \mathbin{\&} \mu_n\big), \qquad
+  w(\mathrm{cw}) = 2^{12} \cdot w_{\mathrm{unscaled}}(\mathrm{cw}).
+  \label{eq:spec1}
+\end{equation}
+Every mask $\mu_n$ clears bits 12--14 of both 16-bit halves ($\mu_n \mathbin{\&} \code{0x70007000} = 0$), restricting each half's biased IEEE-754 binary16 exponent to $e \in \{0, 1, 2, 3\}$. Three properties follow immediately (machine-checked in \Cref{sec:lean}):
+\begin{enumerate}
+  \item \textbf{Algebraic finiteness:} Since $e \le 3 < 31$, neither NaN nor $\pm\infty$ can arise for any 32-bit product.
+  \item \textbf{Exact power-of-two normalization:} Every masked half satisfies $|h| \le 2047 \cdot 2^{-22} < 2^{-11}$, so $|w_{\mathrm{unscaled}}| < 2^{-10}$ and $|w| = 4096\,|w_{\mathrm{unscaled}}| < 4.0$. Multiplying by $4096 = 2^{12}$ maps even subnormal sums losslessly into normal binary16 binades ($e \in [3, 16]$) with zero rounding error.
+  \item \textbf{Zero-cost loop folding (\code{TRELLIS\_FOLD4096}):} Because $2^{12}$ is an exact power of two and GEMV dot products accumulate in FP32, multiplying by \code{4096.0f} commutes out of the entire $K$-reduction and is applied \emph{once} per output channel before F16 storage---saving 4--5\% wall time with bit-identical outputs.
+\end{enumerate}
+
+\code{SPEC1} drops both \code{XOR} instructions per pair, folds the 16-bit window mask into native \code{.u16} operands at $W{=}16$, and achieves $-0.7\%$ to $-10.9\%$ lower MSRE than EXL3 \code{MCG} across $K \in [1.0, 8.0]$ (\Cref{sec:eval}).
+
+\subsection{Two-Dimensional Codeword Decoding (\code{PAIR1})}
+
+Even with \code{SPEC1}, scalar trellis coding extracts one window and executes one 32-bit multiply \emph{per weight}. Yet a single 32-bit modular product $p = (\mathrm{cw} \cdot M_n) \bmod 2^{32}$ already contains 32 well-diffused bits. \textbf{\code{PAIR1}} turns the identical scalar circular bitstream into a 2-D vector trellis codebook by skipping even-indexed windows altogether and decoding both weights of pair $j \in \{0, \dots, 127\}$ from the odd weight's window $\mathrm{cw}_j \triangleq \operatorname{win}_{W}(2j{+}1)$:
+\begin{align}
+  p_j &= (\mathrm{cw}_j \cdot M_n) \bmod 2^{32}, \label{eq:pair1-mul}\\
+  w_{2j} &= 2^{12} \cdot \hadd\!\big(p_j \mathbin{\&} \mu_{0,n}\big), \label{eq:pair1-w0}\\
+  w_{2j+1} &= 2^{12} \cdot \hadd\!\big(\rotl(p_j, r_n) \mathbin{\&} \mu_{1,n}\big), \label{eq:pair1-w1}
+\end{align}
+where $(M_n, r_n, \mu_{0,n}, \mu_{1,n})$ is the rate-specific 4-tuple from table \code{pair1-w16-v1}, with odd multiplier $M_n$ ($\gcd(M_n, 2^{32}) = 1$, guaranteeing bijection on $\mathbb{Z}/2^{32}\mathbb{Z}$) and bit rotation $r_n \in \{3, 19\}$.
+
+\paragraph{Why 2-D Pair Codewords Decorrelate Cleanly.}
+Rotating $p_j$ by $r_n \in \{3, 19\}$ permutes bit slices between the low and high halfwords and shifts sign, exponent, and leading mantissa positions so that $\mu_{0,n}$ and $\mu_{1,n}$ sample largely non-overlapping bit subsets of $p_j$. Consequently, as $\mathrm{cw}_j$ ranges over $\{0, \dots, 2^W{-}1\}$, $(w_{2j}, w_{2j+1})$ forms a dense, near-isotropic 2-D Gaussian-like codebook of $2^W$ vectors ($65{,}536$ at $W{=}16$; $262{,}144$ at $W{=}18$) from a single integer multiply. On Apple Silicon, implementing $\rotl(p_j, r_n)$ via the 64-bit funnel shift \code{uint(as\_type<ulong>(uint2(p, p)) >> (32u - r))} lowers to a single hardware extract instruction, improving M5 prefill by $+3.2\%$ and M1 decode by $+1.2\%$ bit-identically over generic \code{metal::rotate}.
+
+\paragraph{2-D Pair Viterbi Encoding and Mixed \code{16+18} Windows.}
+The \code{PAIR1} encoder steps once per pair (128 steps per $16\times 16$ tile), ingesting
+\begin{equation}
+  k_j = \left\lfloor \frac{(j+1)\,n}{8} \right\rfloor - \left\lfloor \frac{j\,n}{8} \right\rfloor \approx 2K
+  \label{eq:pair-ksteps}
+\end{equation}
+fresh bits per step (period 8 in $j$) and minimizing the 2-D Euclidean branch cost $(x_{2j} - w_0)^2 + (x_{2j+1} - w_1)^2$ over $2^W$ transitions per pair---half the per-weight edge count of a $W$-bit scalar trellis. After traceback, \code{expandScalar} serializes the 128 pairs' fresh bits into the standard circular tile bitstream so no container changes are required.
+
+Because each pair advances by $k_j \approx 2K$ bits, the carried trellis state retains $W - k_j \approx W - 2K$ memory bits (versus $W - K$ for a scalar trellis). At low rates ($K \in [1.5, 2.625]$), $W{=}16$ retains 10.75--13 state bits (1,024--8,192 states) and beats EXL3 \code{MCG} ($W{=}15$) on both synthetic Gaussian and real transformer tiles (\Cref{tab:msre}). Above $K{=}2.75$, shrinking state memory ($8$--$10$ bits) introduces a modest $+0.22\%$ to $+3.04\%$ MSRE gap relative to \code{MCG}. STQ resolves this at \textbf{zero extra storage bytes} via \textbf{\code{PAIR1-W18}} and mixed window mode \code{"16+18"}: because $W$ only governs how many overlapping bits of the circular bitstream the decoder hashes, using $W{=}16$ for $n \le 46$ ($K \le 2.875$, avoiding a 3rd-word load cliff at $n{=}44$) and $W{=}18$ for $n \ge 48$ ($K \ge 3.0$, $4\times$ more states) restores high-rate trellis memory while keeping \code{W16} decode speed everywhere below 3\,bpw.
+
+\subsection{Per-Rate $K$-Tables, Fractional Bitrates, and Per-Expert Rate Groups}
+\label{sec:tables}
+
+EXL3 hardcodes one constant pair across all bitrates, forcing a compromise between low-rate core density and high-rate tail resolution. STQ splits this constant into immutable, SHA-256 digest-pinned \textbf{$K$-tables} indexed by $n = 16K$:
+\begin{itemize}
+  \item \code{pair1-w16-v1} (digest \code{c089b4eb}): 21 rows of $(M_n, r_n, \mu_{0,n}, \mu_{1,n})$ for even $n \in [24, 64]$ ($K \in [1.5, 4.0]$; full table in \Cref{app:table}).
+  \item \code{spec1-w16} (\code{a8acacfc}) and \code{spec1-w15} (\code{37f72431}): 57 rows of $(M_n, \mu_n)$ for even $n \in [16, 128]$ ($K \in [1.0, 8.0]$).
+\end{itemize}
+Each row specializes the codec constants for its bitrate $K = n/16$. Because $n$ is a compile-time kernel template parameter (\code{trellis\_pair\_row\_at(N)}), every table lookup folds into immediate ALU operands with \textbf{zero runtime lookup overhead} versus hardcoded constants ($1.000\times$ across all 21 rates).
+
+\paragraph{Fractional Rates up to $1/16$\,bpw and Mixed Per-Expert / Per-Tensor Precision.}
+Because each $16\times 16$ tile holds 256 weights in $n$ 16-bit halfwords, the format's algebraic rate grid is $K = n / 16$\,bpw---a granularity of \textbf{$1/16$\,bpw ($0.0625$\,bpw)} with fresh-bit schedules derived purely from $n$ via \Cref{eq:bit-end}. To guarantee integer 32-bit word counts ($W_{\mathrm{words}} = n/2$) for coalesced GPU funnel loads, individual stored matrices use even $n$ ($1/8$\,bpw steps), while asymmetric projection pairing (e.g., \code{gate/up} at $n_1/16$ and \code{down} at $n_2/16$) and per-expert rate allocation over \textbf{rate groups} (\code{.g0}..\code{.g31}, up to 32 contiguous expert groups per MoE layer with router rows pre-permuted to group order) hit arbitrary target budgets in exact $1/16$\,bpw units (e.g., 1.75, 2.25, 2.40, 2.60, 2.70, 2.75\,bpw).
+
+At runtime, all rate groups in a layer concatenate into one flat \code{Ragged} device buffer with a 32-byte metadata descriptor per expert (\code{[gate\_n, up\_n, down\_n, group, offsets, local\_id]}). The decode kernel dispatches once over the entire layer and switches \emph{once per threadgroup} on the active expert's \code{(gate\_n, up\_n)} rate class, incurring only \textbf{1.3--3.1\%} overhead even across 12--21 distinct rate classes (compared to $16.5$--$18.7\times$ slowdown for naive masked per-group passes).
+
+% ==============================================================================
+\section{Direct Algebraic INT8 Matrix Transcoding}
+\label{sec:int8}
+% ==============================================================================
+
+During prefill and multi-row speculative verification ($M \ge 5$), matrix multiplication dominates runtime. Hardware INT8 matrix units (Apple M5 NAX \code{matmul2d<16,32,32>} \code{int8\_t}$\times$\code{int8\_t}$\to$\code{int32\_t}; NVIDIA INT8 Tensor Cores) deliver $2\times$ the MAC throughput of FP16/BF16, but only if weight transcoding avoids BF16/FP32 conversion, dynamic max-abs reductions, and clamping.
+
+\subsection{Exact Bitmask Weight Ceilings}
+
+\begin{theorem}[Exact Algebraic Weight Ceiling of \code{PAIR1}]
+\label{thm:ceiling}
+For any \code{PAIR1} row $(M_n, r_n, \mu_{0,n}, \mu_{1,n})$ whose masks clear exponent bits 12--14 ($\mu_{i,n} \mathbin{\&} \code{0x70007000} = 0$), every decoded weight across all $2^{16}$ (\code{W16}) and $2^{18}$ (\code{W18}) codewords satisfies
+\begin{equation}
+  |w(\mathrm{cw})| \le M_{\max}(n) \triangleq 4096 \cdot \max_{i \in \{0,1\}} \Big(\operatorname{f16}(\mu_{i,n}^{\mathrm{lo}} \mathbin{\&} \code{0x7FFF}) +_{\mathrm{f16}} \operatorname{f16}(\mu_{i,n}^{\mathrm{hi}} \mathbin{\&} \code{0x7FFF})\Big).
+\end{equation}
+Moreover, for every rate $n \in \{24, 26, \dots, 64\}$ in \code{pair1-w16-v1}, the FP16 quantization multiplier $\alpha_n \triangleq \operatorname{f16}(127.0 / M_{\max}(n))$ takes one of only six distinct binary16 constants (\Cref{tab:i8-scales}), which are identical between \code{W16} and \code{W18} and computable in $O(1)$ without codeword enumeration.
+\end{theorem}
+
+\begin{table}[t]
+\centering
+\caption{Exact algebraic magnitude ceilings $M_{\max}(n)$ and FP16 reciprocal multipliers $\alpha_n = \operatorname{f16}(127.0 / M_{\max}(n))$ across all 21 \code{PAIR1} rates (\code{pair1-w16-v1}). Machine-checked in Lean~4 (\code{Pair1SWAR.lean}, \code{FoldedFmaInt8.lean}) to be tight and identical for \code{W16} and \code{W18}.}
+\label{tab:i8-scales}
+\small
+\begin{tabular}{@{}lrrcc@{}}
+\toprule
+Rate $n$ ($K$ bpw) & $M_{\max}(n)$ & $\alpha_n$ (FP16 hex) & Max $|\mathrm{int8}|$ & Zero-Clamp Certified? \\
+\midrule
+24--26 (1.500--1.625) & 2.734375 & \code{0x51CE} & $\le 127$ & Yes (\code{W16}) \\
+28--32 (1.750--2.000) & 2.728515625 & \code{0x51D1} & $\le 127$ & Yes (\code{W16}) \\
+34--54 (2.125--3.375) & 3.533203125--3.53515625 & \code{0x507E} & $\le 127$ & Yes (\code{W16/W18}) \\
+56 (3.500) & 3.5078125 & \code{0x5087} & $\le 127$ & Yes (\code{W16/W18}) \\
+58 (3.625) & 3.775390625 & \code{0x5034} & $\le 127$ & Yes (\code{W16/W18}) \\
+60--64 (3.750--4.000) & 3.71875 & \code{0x5045} & $\le 127$ & Yes (\code{W16/W18}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Folded Magic-Bias FP16 FMA (\code{0.375h}) and Byte-Swizzle Packing}
+
+Instead of multiplying $w_{\mathrm{unscaled}}$ by $4096$, converting to BF16/FP32, clamping, and casting to \code{int8\_t}, STQ feeds the unscaled \code{PAIR1} half-sum directly into a single fused binary16 multiply-add with magic bias $B_{\mathrm{fold}} = 0.375\text{h} = \code{0x3600} = 1536 \cdot 2^{-12}$:
+\begin{equation}
+  q = \fma\!\big(w_{\mathrm{unscaled}},\; \alpha_n,\; 0.375\text{h}\big),
+  \label{eq:magic-fma}
+\end{equation}
+followed by pure register byte-swizzle extraction of the low byte of each biased \code{half}:
+
+\begin{lstlisting}[caption={Production zero-clamp \code{PAIR1} $\to$ \code{int8} fragment transcode in Sushi (\code{kernels\_source\_f16.zig}).}]
+static inline uint nax_pack_i8_4(half2 a, half2 b) {
+  const uchar4 c0 = as_type<uchar4>(a), c1 = as_type<uchar4>(b);
+  return as_type<uint>(uchar4(c0.x, c0.z, c1.x, c1.z));  // 4 signed int8s in 1 uint
+}
+template<uint N> static inline uint2 nax_wfrag_i8_k(const device uint *words, uint lane, half inv_sw_h) {
+  const half2 inv2 = half2(inv_sw_h), bias = half2(0.375h); // 0x3600 = 1536 * 2^-12
+  const nfrag w = nax_wfrag_k<N, /*Scaled=*/false>(words, lane);
+  const half2 q0 = metal::fma(half2(w[0], w[1]), inv2, bias);
+  const half2 q1 = metal::fma(half2(w[2], w[3]), inv2, bias);
+  const half2 q2 = metal::fma(half2(w[4], w[5]), inv2, bias);
+  const half2 q3 = metal::fma(half2(w[6], w[7]), inv2, bias);
+  return uint2(nax_pack_i8_4(q0, q1), nax_pack_i8_4(q2, q3));
+}
+\end{lstlisting}
+
+\begin{theorem}[Zero-Wraparound Folded Magic-Bias INT8 Equivalence]
+\label{thm:magic-bias}
+In IEEE-754 binary16 arithmetic with round-to-nearest-even (RNE) and gradual underflow:
+\begin{enumerate}
+  \item For every rate $n \in \{24, 26, \dots, 64\}$ of \code{pair1-w16-v1} and every 32-bit product $p \in [0, 2^{32}{-}1]$ (strictly subsuming all $2^{16}$ \code{W16} and $2^{18}$ \code{W18} codewords), the exact product satisfies $|w_{\mathrm{unscaled}} \cdot \alpha_n| < 127.5 \cdot 2^{-12}$, and the rounded bit pattern $q = \fma(w_{\mathrm{unscaled}}, \alpha_n, 0.375\text{h})$ lies strictly in $[\code{0x3581}, \code{0x367F}]$.
+  \item Extracting the low byte $b = q \mathbin{\&} \code{0xFF}$ yields the exact signed two's-complement integer $\operatorname{sext}_8(b) = \operatorname{RNE}(4096 \cdot w_{\mathrm{unscaled}} \cdot \alpha_n) \in [-127, +127]$ with zero $+128 \to -128$ wraparound ($b \neq \code{0x80}$).
+  \item Folded $\fma(w_{\mathrm{unscaled}}, \alpha_n, 0.375\text{h})$ and unfolded $\fma(4096\,w_{\mathrm{unscaled}}, \alpha_n, 1536.0\text{h})$ produce bit-identical significands and identical packed \code{int8} bytes (differing by an exact $+12$ in the exponent field).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+The binary16 constant $\code{0x3600}$ has biased exponent $13$ (ULP $= 2^{-12}$) and significand $1536 = 6 \times 256$. Adding any real offset $\delta \in (-127.5 \cdot 2^{-12}, +127.5 \cdot 2^{-12})$ rounds via RNE to $r = \operatorname{RNE}(2^{12}\delta) \in [-127, +127]$ ULPs, producing exact 16-bit integer encoding $\code{0x3600} + r \in [\code{0x3581}, \code{0x367F}]$. Because $\code{0x3600} \equiv 0 \pmod{256}$, the low byte equals $r \bmod 256$, which is the exact two's-complement representation of $r$ for all $r \in [-127, +127]$. Universal validity across all 21 rates and all $2^{32}$ hash products is machine-checked via SAT/LRAT (\code{bv\_decide}) in \code{Pair1SWAR.lean} and \code{FoldedFmaInt8.lean}.
+\end{proof}
+
+\subsection{Matrix Kernel Execution and Accumulator Safety}
+
+In Sushi's INT8 NAX GEMM, four simdgroups cooperatively decode 16 trellis tiles per $K{=}128$ Hadamard block into a double-buffered 8\,KiB \code{uint4} threadgroup tile and issue four \code{16}$\times$\code{32}$\times$\code{32} \code{int8}$\times$\code{int8}$\to$\code{int32} matrix instructions, restarting the \code{int32} accumulator each 128-element block. Activations are symmetrically quantized per 128-element block ($x_q \in [-127, 127]$ or $[-128, 127]$, scale $s_x$). The worst-case block dot product is $128 \times 127 \times 128 = 2{,}080{,}768 \ll 2^{31}{-}1$, provably overflow-free (and remains safe even for single-scale full-row accumulation up to $K \le 132{,}096$; \Cref{sec:lean}). The single compile-time reciprocal $s_w = 1 / \operatorname{f32}(\alpha_n)$ is applied \emph{once} in the final epilogue.
+
+% ==============================================================================
+\section{The $M{=}1$ Decode Shortcut and Systems Co-Design}
+\label{sec:m1}
+% ==============================================================================
+
+At batch size $M{=}1$, matrix tiles are underutilized; Sushi executes a specialized SIMD GEMV where each of the 32 lanes in a simdgroup owns 8 consecutive weights (4 \code{PAIR1} pairs = 4 odd codewords \code{c0..c3}) per $16\times 16$ tile. A generic trellis reader issues up to 3 device loads per lane, 64-bit \code{ulong} shift-OR merges, and conditional wraparound branches, making $M{=}1$ decode ALU-bound. We eliminate this bottleneck through four coordinated shortcuts.
+
+\subsection{Odd-Only Lane Span Reduction}
+
+In a scalar trellis, lane $l$ spans bits from the start of weight $8l$'s window to the end of weight $8l{+}7$'s window. Because \code{PAIR1} ignores even windows (\code{TRELLIS\_LANE\_FIRST = 1}), lane $l$'s earliest needed window is weight $8l{+}1$, shrinking the required bit span by $K$ bits. For every rate $n \le 42$ ($K \le 2.625$), all four odd codewords lie inside a single 32-bit \code{uint} (zero 64-bit registers). Above $n{=}42$, whenever the oldest codeword \code{c0} crosses bit 32, the missing high bits already reside in lane $(l{-}1)\bmod 32$'s shifted window \code{w0}, eliminating the 3rd memory load via a single-cycle cross-lane \code{simd\_shuffle\_rotate\_up(w0, 1)}.
+
+\subsection{Four-Group Rate-Specialized Split Loader (\code{G1}--\code{G4})}
+
+Across all 21 \code{PAIR1} \code{W16} rates ($n \in \{24, 26, \dots, 64\}$), \code{trellis\_p1\_load<N>} and \code{trellis\_p1\_decode4<N>} compile-time specialize into four branch-free hardware groups (\Cref{tab:4group}):
+
+\begin{table}[t]
+\centering
+\caption{Four-group $M{=}1$ \code{PAIR1} \code{W16} split loader (\code{kernel\_helpers.zig}) across all 21 admitted rates.}
+\label{tab:4group}
+\small
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Group & Rates $n$ ($K$ bpw) & Load / Lane & Wrap \& High Bits & Codeword Extract \\
+\midrule
+\code{G1} & $n{=}32$ ($2.0$) & $1\times$ \code{ushort[lane\^{}1]} (2\,B) & \code{rotate\_up(a, 1)} & $3\times$ const \code{extract\_bits} + \code{a} \\
+\code{G2} & $n \in [24,44] \setminus \{32\}$ & $1\times$ \code{packed\_uint2} (8\,B) & \code{broadcast(y,31)} + opt.\ \code{rotate\_up} & 1 funnel + const \code{extract\_bits} \\
+\code{G3} & $n \in [46,62]$ & $2\times$ scalar \code{uint} & \code{rotate\_up(w0, 1)} (no 3rd load) & unmasked \code{c0} + const \code{extract\_bits} \\
+\code{G4} & $n{=}64$ ($4.0$) & $2\times$ scalar \code{uint} & Zero shuffles (\code{(lane+31)\&31}) & direct byte shifts + \code{extract\_bits} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At the flagship $K{=}2.0$\,bpw rate (\code{G1}, $n{=}32$), each lane reads only 2 bytes (\code{words[lane \^{} 1]}, where XORing bit 0 accounts for little-endian halfword order within 32-bit words), pulls the preceding lane's 16 bits via \code{v = (simd\_shuffle\_rotate\_up(a, 1u) << 16u) | a} (handling circular tile wrap from lane~31 to lane~0 automatically), and extracts all four odd codewords at fixed 4-bit offsets (\code{12, 8, 4, 0}). At $K{=}4.0$\,bpw (\code{G4}, $n{=}64$), lane $l$ reads exact words \code{words[lane]} and \code{words[(lane+31)\&31]} with zero shuffles and zero 64-bit funnels.
+
+\subsection{Memory Layout, Load Hoisting, and Deferred Scaling}
+
+To ensure the GPU feeds these ALU shortcuts without stalling:
+\begin{enumerate}
+  \item \textbf{\code{pair\_major} tile order (\code{.trellis\_pm}):} Routed expert tiles are stored as \code{[E, OT/2, IT, 2, n]} with every \code{.trellis\_pm} tensor aligned to 16\,KiB pages via zero-filled \code{\_\_pad\_\_} safetensors entries, keeping an output tile pair's entire $K$-reduction contiguous in DRAM.
+  \item \textbf{4-load-first hoisting and low-register epilogues:} Inner loops hoist all four tile loads ahead of decode and combine 32-column threadgroups, higher simdgroup occupancy, and a bank-conflict-free shared-memory FP32 epilogue, cutting estimated register pressure (e.g., from 108 to 57 with 0\,B stack spill on Mistral~5 \code{PAIR1} decode).
+  \item \textbf{Deferred exact $2^{12}$ scaling:} \code{trellis\_p1\_stream\_mac8} omits \code{* 4096.0h} inside the $K$-loop and applies \code{* 4096.0f} once per output channel ($-4$--$5\%$ wall time, bit-exact).
+\end{enumerate}
+
+% ==============================================================================
+\section{Formal Verification in Lean 4}
+\label{sec:lean}
+% ==============================================================================
+
+Because bit-packed trellis codecs and SWAR floating-point packing are prone to rare single-codeword failures (e.g., out-of-bounds wrap shifts or a single $+128 \to -128$ signed overflow among 262,144 states), we formally verified the mathematical and bit-level core of the STQ codec in \textbf{Lean~4.37.0} using core libraries and Lean's native SAT/LRAT checker \code{bv\_decide}---totaling \textbf{170 public theorems with 0 \code{sorry}, 0 \code{admit}, and 0 custom axioms} (\Cref{tab:lean}).
+
+\begin{table}[t]
+\centering
+\caption{Machine-checked Lean~4.37.0 verification inventory for the STQ \code{PAIR1} and \code{SPEC1} codec (all 7 modules exit~0 with 0 \code{sorry}, 0 custom axioms, and 0 \code{native\_decide}).}
+\label{tab:lean}
+\small
+\begin{tabular}{@{}lrl@{}}
+\toprule
+Proof Suite & Theorems & Certified Properties \\
+\midrule
+\code{lean/pair1/} & 40 & Pack/unpack bijection over all $2^{16N}$ bitstreams (21 \code{W16}, 11 \code{W18} rates); \\
+ & & cross-lane \code{rotate\_up}; universal \code{int8} bounds $[\code{0x3581}, \code{0x367F}]$; $O(1)$ ceiling \\
+\code{lean/nax-i8/} & 35 & Binary16 RNE folded FMA semantics; \code{int32} prefix bounds (\code{GS=128} \& full-row limits) \\
+\code{lean/spec1/} & 95 & \code{W15} 57-rate bit extraction; odd-multiplier injectivity; zero NaN/Inf; \\
+ & & Sylvester $H_{2^k}$ orthogonality, bilinear identity, and \code{pair\_major} bijection \\
+\midrule
+\textbf{Total} & \textbf{170} & \textbf{0 \code{sorry}, 0 custom axioms} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Formalization went beyond passive confirmation: it caught an odd-rate gap in bitset membership checks (\code{Rate.in}) and produced machine-certified codec optimizations, including eliminating 64-bit \code{ulong} intermediates in \code{PAIR1-W18} fragment loads at $n \in \{58, 60, 64\}$ and replacing a 262,144-element cold-start scan with $O(1)$ bitmask ceilings.
+
+% ==============================================================================
+\section{Experimental Evaluation}
+\label{sec:eval}
+% ==============================================================================
+
+\subsection{Tile-Level Reconstruction Accuracy (MSRE)}
+
+\Cref{tab:msre} compares mean squared relative error ($\mathrm{MSRE} = \|W - \widehat{W}\|_F^2 / \|W\|_F^2$) across 16,384 held-out i.i.d.\ Gaussian tiles (8,192 tiles for \code{PAIR1}) and real transformer projections (MiniCPM5-1B layer-11 \code{q/gate/down}), each evaluated at its own optimal global scale.
+
+\begin{table}[t]
+\centering
+\caption{Reconstruction MSRE (lower is better) comparing EXL3 (\code{MCG}, \code{MUL1}) against STQ (\code{SPEC1}, \code{PAIR1}). \code{PAIR1} (\code{W16}) beats \code{MCG} (\code{W15}) across $K \in [1.5, 2.625]$ with half the codeword extractions and half the integer multiplies; \code{SPEC1} (\code{W16}) beats \code{MCG} at every rate up to $K{=}8.0$.}
+\label{tab:msre}
+\small
+\begin{tabular}{@{}rcccccc@{}}
+\toprule
+Rate $K$ ($n$) & \code{MCG} (w15) & \code{MUL1} (w16) & \code{SPEC1} (w16) & \code{PAIR1} (w16) & \code{PAIR1} vs \code{MCG} (Gauss / Real) & \code{SPEC1} vs \code{MCG} (w16) \\
+\midrule
+1.500 (24) & $1.3642\times 10^{-1}$ & $1.3722\times 10^{-1}$ & $1.3433\times 10^{-1}$ & $1.3496\times 10^{-1}$ & $\mathbf{-1.07\%}$ / $\mathbf{-1.13\%}$ & $\mathbf{-0.72\%}$ \\
+1.750 (28) & $9.7103\times 10^{-2}$ & $9.6964\times 10^{-2}$ & $9.5655\times 10^{-2}$ & $9.6336\times 10^{-2}$ & $\mathbf{-0.79\%}$ / $\mathbf{-0.88\%}$ & $\mathbf{-0.70\%}$ \\
+2.000 (32) & $6.8968\times 10^{-2}$ & $6.8342\times 10^{-2}$ & $6.7818\times 10^{-2}$ & $6.8637\times 10^{-2}$ & $\mathbf{-0.48\%}$ / $\mathbf{-0.54\%}$ & $\mathbf{-1.00\%}$ \\
+2.250 (36) & $4.9192\times 10^{-2}$ & $4.8563\times 10^{-2}$ & $4.8281\times 10^{-2}$ & $4.9000\times 10^{-2}$ & $\mathbf{-0.39\%}$ / $\mathbf{-0.30\%}$ & $\mathbf{-0.79\%}$ \\
+2.500 (40) & $3.5066\times 10^{-2}$ & $3.4551\times 10^{-2}$ & $3.4304\times 10^{-2}$ & $3.4947\times 10^{-2}$ & $\mathbf{-0.34\%}$ / $\mathbf{-0.19\%}$ & $\mathbf{-0.72\%}$ \\
+2.625 (42) & $2.9619\times 10^{-2}$ & $2.9168\times 10^{-2}$ & $2.8933\times 10^{-2}$ & $2.9572\times 10^{-2}$ & $\mathbf{-0.16\%}$ / $\mathbf{-0.22\%}$ & $\mathbf{-0.64\%}$ \\
+2.750 (44) & $2.5000\times 10^{-2}$ & $2.4578\times 10^{-2}$ & $2.4368\times 10^{-2}$ & $2.5055\times 10^{-2}$ & $+0.22\%$ / $+0.13\%$ & $\mathbf{-0.72\%}$ \\
+3.000 (48) & $1.7802\times 10^{-2}$ & $1.7392\times 10^{-2}$ & $1.7285\times 10^{-2}$ & $1.7925\times 10^{-2}$ & $+0.69\%$ / $+0.48\%$ & $\mathbf{-0.71\%}$ \\
+3.500 (56) & $9.0803\times 10^{-3}$ & $8.8022\times 10^{-3}$ & $8.7860\times 10^{-3}$ & $9.2501\times 10^{-3}$ & $+1.87\%$ / $+1.79\%$ & $\mathbf{-0.94\%}$ \\
+4.000 (64) & $4.6428\times 10^{-3}$ & $4.4489\times 10^{-3}$ & $4.4479\times 10^{-3}$ & $4.7839\times 10^{-3}$ & $+3.04\%$ / $+3.31\%$ & $\mathbf{-1.81\%}$ \\
+6.000 (96) & $3.2956\times 10^{-4}$ & $2.9973\times 10^{-4}$ & $3.0091\times 10^{-4}$ & --- & --- & $\mathbf{-5.33\%}$ \\
+8.000 (128) & $2.4913\times 10^{-5}$ & $2.1202\times 10^{-5}$ & $2.1106\times 10^{-5}$ & --- & --- & $\mathbf{-9.88\%}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Per-rate $K$-table specialization reduces \code{PAIR1} MSRE by $0.54\%$--$0.93\%$ across all 21 rates relative to fixed integer-$K$ constants, and enables \code{SPEC1} to outperform \code{MCG} by up to $-9.88\%$ at $W{=}16$ ($-10.91\%$ at $W{=}15$) at $K{=}8.0$.
+
+\subsection{End-to-End Language Model Quality (KLD)}
+
+\paragraph{Controlled Seed-Paired Ablation (MiniCPM5-1B).}
+Quantizing all 168 body linears of MiniCPM5-1B with identical calibration Hessians and LDLQ across 4 Hadamard seeds (evaluated via geometric-mean KLD over 8 slices: WikiText, OOD Zig, OOD Chat, MMLU, GSM8K, tool-call, thinking-tool, thinking-STEM):
+\begin{itemize}
+  \item At $K{=}2$, \code{PAIR1} achieves mean KLD $0.6386$, matching scalar XOR-free quantization within statistical noise ($-0.77 \pm 1.19\%$).
+  \item At $K{=}3$, per-rate \code{PAIR1} ($0.1577$) cuts KLD by $-1.70 \pm 0.56\%$ vs unspecialized single-constant \code{PAIR1}, staying within $+0.74 \pm 0.45\%$ of scalar XOR-free quantization.
+  \item At $K{=}4$, \code{PAIR1} ($0.0441$) achieves \textbf{$5.2\times$ lower KLD} than MLX 4-bit group-64 affine RTN ($0.2291$, $+419.0 \pm 0.8\%$) and \textbf{$6.5\times$ lower KLD} than 4-bit group-128 affine RTN ($0.2869$, $+549.9 \pm 1.0\%$), despite using strictly fewer bits per weight ($4.0$ vs $4.5/4.25$\,bpw).
+\end{itemize}
+
+\subsection{Kernel Microbenchmarks and End-to-End Throughput}
+
+\paragraph{Controlled Codebook ALU Ablation (Apple M5 Max \& M1 Max, Oct 2026 Pre-4-Group Baseline).}
+Timing the routed MoE decode chain on the same pre-4-group kernel (16 experts, $2560 \times 640$, top-10, $M{=}1$, interleaved 7--9 repeats under GPU lock) isolates pure codebook arithmetic cost:
+\begin{itemize}
+  \item \textbf{M5 Max:} \code{PAIR1} (\code{W16}) runs in $45.2 / 45.1 / 45.8 / 45.0\,\mu\text{s}$ at $K = 2.0 / 2.5 / 3.0 / 4.0$, outperforming EXL3 \code{MCG} ($49.1 / 50.4 / 52.0 / 50.3\,\mu\text{s}$) by \textbf{$-8\%$ to $-11\%$} (and \textbf{$-15.9\%$} at $K{=}2.625$: $51.85 \to 43.61\,\mu\text{s}$), while \code{SPEC1} runs in $46.3 / 47.8 / 48.2 / 47.3\,\mu\text{s}$ ($-5\%$ to $-7\%$ vs \code{MCG}) and \code{MUL1} trails \code{MCG} by $+8\%$ to $+25\%$.
+  \item \textbf{M1 Max:} Across all 21 rates $n \in [24, 64]$, \code{PAIR1} achieves $0.851$--$0.914\times$ \code{MCG} latency (median $0.886\times$, $129.0$--$139.9\,\mu\text{s}$ vs $148.4$--$160.5\,\mu\text{s}$), while \code{SPEC1} achieves $0.942$--$0.978\times$ (median $0.957\times$), matching hardcoded single-constant decode identically ($0.942$--$0.979\times$).
+  \item \textbf{Rate-group dispatch overhead:} With 20 rate groups (12 distinct rate classes) on $E{=}512$ experts, our single-dispatch threadgroup switch adds only $1.3$--$3.1\%$ over uniform rates, versus $16.5$--$18.7\times$ for naive per-group masked launches.
+\end{itemize}
+
+\paragraph{Production \code{PAIR1} Kernels: Comparison Against Native MXFP4 and 4-Group $M{=}1$ Breakdown (Dec 2026).}
+To test whether \code{PAIR1} escapes the ALU bottleneck in end-to-end serving, \Cref{tab:m1-ablation}(a) compares production STQ \code{PAIR1} (2.0--2.4\,bpw) directly against native 4-bit \code{MXFP4} on an 80-core Apple M5 Ultra (\code{v1.11.1}, 8k--128k context): on NemoChonk-Nano-95B (27.0 vs 49.1\,GiB), STQ 2\,bpw achieves \textbf{96\% of native MXFP4 NAX prefill speed} (5,895 vs 6,146\,tok/s at 8k; 5,095 vs 5,297 at 128k), \textbf{beats MXFP4 by $+11\%$ on non-NAX prefill} (2,318 vs 2,089), and \textbf{surpasses MXFP4 in decode from 8k through 128k} (194.9--216.5 vs 164.5--205.3\,tok/s), while running at 61.1\,tok/s decode and 507\,tok/s prefill at 4.2k on a 2021 M1 Max. On NemoChonk-Flash-422B (111.8 vs 179.8\,GiB), STQ 2.4\,bpw achieves 97--98\% of MXFP4 NAX prefill, $+11\%$ non-NAX prefill, and higher decode speed (84.4 vs 80.6\,tok/s; 99.0\,tok/s at 4k with MTP; 39.0\,tok/s streamed on 128\,GB Macs). On dense M5 Max projections, zero-copy INT8 NAX reaches \textbf{103.7\,TOPS} end-to-end (winning 28/30 vs FP16 NAX and 30/30 vs pre-decoded FP16 GEMM).
+
+\Cref{tab:m1-ablation}(b) isolates the contribution of the 4-group $M{=}1$ loader and \code{16}$\times$\code{32}$\times$\code{32} Metal~4 NAX kernels (\code{v1.11.2}) via back-to-back paired A/B measurements on a 64-core Apple M5 Ultra (4k code prompts, 128 generated tokens, 1600--1620\,MHz): end-to-end prefill rises by $+4.7\%$ to $+13.0\%$ ($+12.3\%$ on M5 Max Chonk Nano 2\,bpw, $3{,}348 \to 3{,}760$\,tok/s) and decode rises by $+2.6\%$ to $+6.0\%$ ($+3.5\%$ to $+4.5\%$ on the non-NAX M1--M4 path). At the kernel level, GPU trace diffs showed the routed INT8 NAX gate/up and down-projection kernels dropping by $29.3\%$ and $25.5\%$, sparse DeepSeek prefill accelerating $1.97\times$, and single-token routed GEMV latency falling $6.8\%$, followed by another $+3.2\%$ on M5 prefill and $+1.2\%$ on M1 decode from the 64-bit funnel shift.
+
+\begin{table}[t]
+\centering
+\caption{End-to-end Apple Silicon throughput (Dec 2026): (a)~STQ \code{PAIR1} (2--2.4\,bpw) vs native 4-bit MXFP4 on M5 Ultra 80c (\code{v1.11.1}); (b)~paired A/B breakdown of the 4-group $M{=}1$ and Metal~4 NAX upgrade (\code{v1.11.2}) on M5 Ultra 64c.}
+\label{tab:m1-ablation}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\multicolumn{4}{@{}l}{\textit{(a) Production STQ \code{PAIR1} vs Native 4-Bit MXFP4 (M5 Ultra 80c, \code{v1.11.1}, tok/s)}} \\
+Model Pack (Weight Size) & 8k (Prefill / Dec) & 64k (Prefill / Dec) & 128k (Prefill / Dec) \\
+\midrule
+Chonk Nano 95B STQ 2\,bpw (27.0\,GiB) & 5,895 / \textbf{194.9} & 5,531 / \textbf{203.8} & 5,095 / \textbf{189.7} \\
+Chonk Nano 95B MXFP4 (49.1\,GiB) & 6,146 / 184.6 & 5,769 / 166.2 & 5,297 / 164.5 \\
+Chonk Flash 422B STQ 2.4\,bpw (111.8\,GiB) & 1,952 / 76.5 & 1,858 / 72.2 & 1,741 / 76.8 \\
+Chonk Flash 422B MXFP4 (179.8\,GiB) & 2,018 / 76.7 & 1,931 / 73.6 & 1,810 / 83.5 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{(b) Paired A/B: 4-Group $M{=}1$ + Metal~4 NAX Upgrade (M5 Ultra 64c, 4k code, tok/s)}} \\
+Model Pack (Mode) & Prefill (Base $\to$ New) & Decode (Base $\to$ New) & $\Delta$ Prefill / Dec \\
+\midrule
+Chonk Flash 422B 2.4\,bpw (NAX \code{--no-mtp}) & 1,610 $\to$ \textbf{1,820} & 52.5 $\to$ \textbf{53.9} & $+13.0\%$ / $+2.7\%$ \\
+Chonk Nano 95B 2.0\,bpw (NAX \code{--no-mtp}) & 4,804 $\to$ \textbf{5,393} & 147.5 $\to$ 145.6 & $+12.3\%$ / $-1.3\%$ \\
+Chonk Nano 95B 2.75\,bpw (NAX \code{--no-mtp}) & 4,883 $\to$ \textbf{5,413} & 137.8 $\to$ \textbf{146.1} & $+10.9\%$ / $+6.0\%$ \\
+DeepSeek-V4.1 2.7\,bpw (NAX MTP) & 3,240 $\to$ \textbf{3,428} & 109.1 $\to$ \textbf{111.9} & $+5.8\%$ / $+2.6\%$ \\
+DeepSeek-V4.1 1.75\,bpw (NAX \code{--no-mtp}) & 3,340 $\to$ \textbf{3,498} & 72.5 $\to$ \textbf{74.4} & $+4.7\%$ / $+2.6\%$ \\
+DeepSeek-V4.1 1.75\,bpw (Non-NAX \code{--no-mtp}) & 1,090 $\to$ \textbf{1,095} & 75.0 $\to$ \textbf{78.4} & $+0.5\%$ / $+4.5\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cross-Platform Ecosystem Adoption}
+
+Because STQ's on-disk format and constant tables are self-describing and hardware-agnostic, STQ \code{PAIR1} was adopted natively by \textbf{Basalt} (\code{v0.7.2+}/\code{v0.8.0+}), a CUDA inference engine targeting NVIDIA Ada and Blackwell GPUs, alongside \textbf{Sushi} on Apple Silicon. Querying the Hugging Face Hub API on December 24, 2026---17 days after the first Basalt STQ release (\code{2026-12-07})---yields \textbf{3,048,952 verified downloads} across \textbf{88 STQ repositories} (\Cref{tab:hf-adoption}, strictly excluding unrelated models tagged with the ISO~639-3 \code{stq} language code).
+
+\begin{table}[t]
+\centering
+\caption{Verified Hugging Face Hub downloads for STQ repositories as of December 24, 2026 (queried via HF API; Basalt STQ launched December 7, 2026).}
+\label{tab:hf-adoption}
+\small
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+Ecosystem & Repos & Downloads & Top Repositories (Downloads) \\
+\midrule
+Basalt STQ (NVIDIA CUDA) & 21 & \textbf{2,881,788} & \code{Qwen4-35B-A3B-STQ-Basalt} (1,001,263); \\
+ & & \textit{(in 17 days)} & \code{DeepSeek-V4.1-Flash-1214-STQ-Basalt} (953,651); \\
+ & & & \code{DeepSeek-V4.1-Flash-1017-STQ-Basalt} (278,614); \\
+ & & & \code{Muse-Glimmer-1.5-30B-STQ-Basalt} (231,933) \\
+Sushi STQ (Apple Silicon) & 67 & \textbf{167,164} & \code{DeepSeek-V4.1-Flash-1214-Sushi-STQ-1.75bpw} (43,674); \\
+ & & \textit{(121k / 30d)} & \code{Qwen3.8-Flash-Next-Sushi-2bpw} (36,922); \\
+ & & & \code{DeepSeek-V4.1-Flash-1214-Sushi-STQ-2.7bpw} (13,251) \\
+\midrule
+\textbf{Combined Verified Total} & \textbf{88} & \textbf{3,048,952} & \textbf{$>$3.0M downloads within 2.5 weeks of Basalt STQ} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ==============================================================================
+\section{Related Work}
+\label{sec:related}
+% ==============================================================================
+
+\paragraph{Scalar and Group-Wise PTQ.}
+GPTQ~\citep{frantar2022gptq}, AWQ~\citep{lin2024awq}, and SmoothQuant~\citep{xiao2023smoothquant} enable fast 4-bit and 8-bit inference via uniform affine grids, while SpinQuant~\citep{liu2024spinquant} and QuaRot~\citep{ashkboos2024quarot} apply orthogonal Hadamard rotations to suppress activation and weight outliers. Microscaling formats (MXFP4, NVFP4) provide native hardware support on Blackwell GPUs at 4\,bpw but cannot scale smoothly down to 1.5--3.0\,bpw.
+
+\paragraph{Vector and Trellis Quantization.}
+AQLM~\citep{egiazarian2024aqlm}, QuIP\#~\citep{tseng2024quipsharp}, and VPTQ~\citep{liu2024vptq} use multi-dimensional lattice or lookup-table codebooks ($E_8$, $k$-means), which achieve high quality at 2--3\,bpw but suffer from random table-lookup bandwidth/bank-conflict overhead on GPU decode. QTIP~\citep{tseng2024qtip} introduced compute-based trellis codebooks (\code{HYB}, \code{BITSHIFT}) with Hadamard incoherence and LDLQ, and EXL3~\citep{exl3} brought practical 16-bit trellis codebooks (\code{MUL1}, \code{MCG}) to consumer GPUs. STQ advances this line by replacing scalar high-ALU codebooks with XOR-free per-rate $K$-tables (\code{SPEC1}), 2-D pair codewords (\code{PAIR1}) with mixed \code{16+18} windows, direct zero-clamp INT8 matrix transcoding, 4-group $M{=}1$ SIMD decoding, and full Lean~4 formal verification.
+
+% ==============================================================================
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+% ==============================================================================
+
+\paragraph{Limitations.}
+First, while STQ's algebraic tile rate $K = n/16$ supports $1/16$\,bpw steps, current 32-bit word-aligned Metal kernels restrict individual matrices to even $n$ ($1/8$\,bpw), relying on asymmetric projection pairing and \code{.gN} rate groups to achieve $1/16$\,bpw and finer pack averages. Second, the folded magic-bias INT8 transcode (\code{bias = 0.375h}) relies on IEEE-754 gradual underflow for subnormal masked halves; hardware backends that enable binary16 flush-to-zero must use the unfolded equivalent (\code{1536.0h} after \code{* 4096.0h}), which our Lean~4 suite proves bit-identical. Third, our microbenchmarks focus on Apple Silicon (M1--M5); while Basalt validates CUDA adoption at scale, a controlled CUDA microbenchmark comparison against EXL3 on Blackwell/Ada GPUs is left to future work.
+
+\paragraph{Conclusion.}
+STQ-\code{PAIR1} demonstrates that trellis quantization need not choose between rate-distortion optimality and hardware speed. By co-designing 2-D hash-mask codewords, per-rate $K$-tables, zero-clamp magic-bias INT8 transcoding, and rate-specialized $M{=}1$ SIMD decoding---and backing every bit-level invariant with 170 Lean~4 proofs---STQ turns trellis quantization from an ALU-bound niche into a fast, cross-platform local AI weight standard deployed across Apple Silicon and NVIDIA GPUs.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% ==============================================================================
+\appendix
+\section{Complete \code{pair1-w16-v1} Constant Table (Digest \code{c089b4eb})}
+\label{app:table}
+% ==============================================================================
+
+For bit-exact reproducibility across independent runtimes, \Cref{tab:pair1-full} lists all 21 immutable rows of \code{pair1-w16-v1} (scale $= 4096$, canonical SHA-256 prefix \code{c089b4eb} over ascending lines \code{<n>,<mult>,<rot>,<mask0>,<mask1>\textbackslash n} with 8-digit lowercase hex fields).
+
+\begin{table}[h]
+\centering
+\caption{Complete \code{pair1-w16-v1} constant table (pinned digest \code{c089b4eb}).}
+\label{tab:pair1-full}
+\small
+\begin{tabular}{@{}rrclll@{}}
+\toprule
+$n$ & $K$ (bpw) & $r_n$ & $M_n$ (\code{mult}) & $\mu_{0,n}$ (\code{mask0}) & $\mu_{1,n}$ (\code{mask1}) \\
+\midrule
+24 & 1.500 & 3 & \code{0x58F41BF3} & \code{0x8ED78C13} & \code{0x8EEE8C03} \\
+26 & 1.625 & 3 & \code{0x58F41BF3} & \code{0x8ED78C13} & \code{0x8EEE8C03} \\
+28 & 1.750 & 3 & \code{0x7AA2BE15} & \code{0x8ED78C13} & \code{0x8ECE8C03} \\
+30 & 1.875 & 3 & \code{0x7B229E11} & \code{0x8ED78C13} & \code{0x8ECE8C03} \\
+32 & 2.000 & 3 & \code{0x3B22BE15} & \code{0x8ED78C13} & \code{0x8ECE8C03} \\
+34 & 2.125 & 19 & \code{0x46C63E17} & \code{0x8F9A8E6E} & \code{0x8E258FFE} \\
+36 & 2.250 & 19 & \code{0x46C63E17} & \code{0x8F9A8E6E} & \code{0x8E258FFE} \\
+38 & 2.375 & 19 & \code{0x46C63E17} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+40 & 2.500 & 19 & \code{0x46C63E17} & \code{0x8F9A8E6E} & \code{0x8E258FFE} \\
+42 & 2.625 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+44 & 2.750 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+46 & 2.875 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+48 & 3.000 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+50 & 3.125 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+52 & 3.250 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+54 & 3.375 & 19 & \code{0xF75D60FF} & \code{0x8E6E8F9A} & \code{0x8E258FFE} \\
+56 & 3.500 & 19 & \code{0x82439F67} & \code{0x8E6E8F9A} & \code{0x8E258FAE} \\
+58 & 3.625 & 19 & \code{0xE2C7FC0D} & \code{0x8F408FB0} & \code{0x8F918F89} \\
+60 & 3.750 & 19 & \code{0xE2C7FC0D} & \code{0x8F408FA0} & \code{0x8F118FC9} \\
+62 & 3.875 & 19 & \code{0xE2C7FC0D} & \code{0x8F408FA0} & \code{0x8F118FC9} \\
+64 & 4.000 & 19 & \code{0xE2C7FC0D} & \code{0x8F408FA0} & \code{0x8F118FC9} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

@@ -1,0 +1,271 @@
+"""Immutable SHA-256 digest-pinned STQ K-tables (PAIR1, SPEC1)."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from typing import Sequence
+
+HASH_MASK_SCALE: int = 4096
+MCG_MULT: int = 0xCBAC1FED
+MUL1_MULT: int = 0x83DCD12D
+
+
+@dataclass(frozen=True, slots=True)
+class HashMaskRow:
+    """Single-weight hash-mask codebook row (SPEC1)."""
+
+    mult: int
+    mask: int
+    scale: int = HASH_MASK_SCALE
+
+
+@dataclass(frozen=True, slots=True)
+class Pair1Row:
+    """2-D codeword PAIR1 row for even tile halfword count n in [24, 64]."""
+
+    mult: int
+    rot: int
+    mask0: int
+    mask1: int
+    scale: int = HASH_MASK_SCALE
+
+    def fields_tuple(self) -> tuple[int, int, int, int]:
+        return (self.mult, self.rot, self.mask0, self.mask1)
+
+
+# Immutable pair1-w16-v1 rows for even n = 24, 26, ..., 64 (K = 1.500..4.000 bpw).
+# Digest: c089b4eb
+PAIR1_ROWS: tuple[Pair1Row, ...] = (
+    Pair1Row(0x58F41BF3, 3, 0x8ED78C13, 0x8EEE8C03),  # n=24 (1.500 bpw)
+    Pair1Row(0x58F41BF3, 3, 0x8ED78C13, 0x8EEE8C03),  # n=26 (1.625 bpw)
+    Pair1Row(0x7AA2BE15, 3, 0x8ED78C13, 0x8ECE8C03),  # n=28 (1.750 bpw)
+    Pair1Row(0x7B229E11, 3, 0x8ED78C13, 0x8ECE8C03),  # n=30 (1.875 bpw)
+    Pair1Row(0x3B22BE15, 3, 0x8ED78C13, 0x8ECE8C03),  # n=32 (2.000 bpw)
+    Pair1Row(0x46C63E17, 19, 0x8F9A8E6E, 0x8E258FFE),  # n=34 (2.125 bpw)
+    Pair1Row(0x46C63E17, 19, 0x8F9A8E6E, 0x8E258FFE),  # n=36 (2.250 bpw)
+    Pair1Row(0x46C63E17, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=38 (2.375 bpw)
+    Pair1Row(0x46C63E17, 19, 0x8F9A8E6E, 0x8E258FFE),  # n=40 (2.500 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=42 (2.625 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=44 (2.750 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=46 (2.875 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=48 (3.000 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=50 (3.125 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=52 (3.250 bpw)
+    Pair1Row(0xF75D60FF, 19, 0x8E6E8F9A, 0x8E258FFE),  # n=54 (3.375 bpw)
+    Pair1Row(0x82439F67, 19, 0x8E6E8F9A, 0x8E258FAE),  # n=56 (3.500 bpw)
+    Pair1Row(0xE2C7FC0D, 19, 0x8F408FB0, 0x8F918F89),  # n=58 (3.625 bpw)
+    Pair1Row(0xE2C7FC0D, 19, 0x8F408FA0, 0x8F118FC9),  # n=60 (3.750 bpw)
+    Pair1Row(0xE2C7FC0D, 19, 0x8F408FA0, 0x8F118FC9),  # n=62 (3.875 bpw)
+    Pair1Row(0xE2C7FC0D, 19, 0x8F408FA0, 0x8F118FC9),  # n=64 (4.000 bpw)
+)
+
+# Immutable spec1-w15 rows for even n = 16, 18, ..., 128 (K = 1.000..8.000 bpw).
+# Digest: 37f72431
+SPEC1_W15_ROWS: tuple[HashMaskRow, ...] = tuple(
+    HashMaskRow(m, k)
+    for m, k in (
+        (0x84D1CF89, 0x8FE08947),
+        (0x84C1CF49, 0x8FE48A47),
+        (0x84D1CFE9, 0x8FE08A47),
+        (0x84D1CFC9, 0x8FF08B67),
+        (0x84C1CF49, 0x8FE08B47),
+        (0x84C1CF99, 0x8FA08B66),
+        (0x862C1D37, 0x8FF28C50),
+        (0x84641FB7, 0x8FA08C40),
+        (0x846C1FA7, 0x8FE08C80),
+        (0x844C1FD7, 0x8FFE8C98),
+        (0x846C1FA7, 0x8FFE8D10),
+        (0x845C1F77, 0x8FFA8E10),
+        (0x843C1FA7, 0x8FFE8E40),
+        (0x843C1FA7, 0x8FFE8E40),
+        (0x842C1FC7, 0x8FFF8F00),
+        (0x843C1FB7, 0x8FFE8F10),
+        (0x84181FB5, 0x8FE08F80),
+        (0x84081F75, 0x8FFA8F72),
+        (0x84081F75, 0x8FD68FD0),
+        (0x84241F27, 0x8FFC8FC0),
+        (0x84081F73, 0x8FE08F80),
+        (0x84081F75, 0x8FBE8FF0),
+        (0x3FED4CEF, 0x8FE08FE0),
+        (0x3FED4CEF, 0x8FC18FF2),
+        (0x3FED4CEF, 0x8FF08FF0),
+        (0x3FED4CEF, 0x8FE28FF0),
+        (0x3FED4CEF, 0x8FE08FE0),
+        (0x80081B7B, 0x8FF08FC8),
+        (0x80081B7B, 0x8FF48FC0),
+        (0x400036CB, 0x8F448FFF),
+        (0x400036CB, 0x8FE48FFF),
+        (0x400036CB, 0x8F448FF9),
+        (0x8000387B, 0x8FE08FF7),
+        (0x8000387B, 0x8FC08FEE),
+        (0x80003779, 0x8FE88FFE),
+        (0x80003779, 0x8FC88FFC),
+        (0x80003779, 0x8FCA8FFC),
+        (0x80003779, 0x8FCC8FFE),
+        (0x80003879, 0x8FFC8FEF),
+        (0x50003851, 0x8FF98FFF),
+        (0xD0003751, 0x8FF98FFF),
+        (0x50003851, 0x8FF98FF6),
+        (0xD0003931, 0x8FF98FFF),
+        (0xD0003931, 0x8FF98FFA),
+        (0xD0003931, 0x8FF48FFA),
+        (0x300031B1, 0x8FFB8FFC),
+        (0x300031B1, 0x8FFA8FFE),
+        (0x300031B1, 0x8FFB8FFC),
+        (0xC00031F1, 0x8FFE8FFA),
+        (0x400031F1, 0x8FFE8FFE),
+        (0x400031F1, 0x8FFE8FFE),
+        (0x40003931, 0x8FFC8FFC),
+        (0x40003931, 0x8FFC8FFC),
+        (0x40003931, 0x8FF88FFE),
+        (0x40003931, 0x8FF88FFC),
+        (0x80003811, 0x8FFC8FFC),
+        (0x80003811, 0x8FFC8FFC),
+    )
+)
+
+# Immutable spec1-w16 rows for even n = 16, 18, ..., 128 (K = 1.000..8.000 bpw).
+# Digest: a8acacfc
+SPEC1_W16_ROWS: tuple[HashMaskRow, ...] = tuple(
+    HashMaskRow(m, k)
+    for m, k in (
+        (0x84851707, 0x8FFE8AD0),
+        (0x7B7F1635, 0x8FFE8BD0),
+        (0x79A0E3C5, 0x8FFE8AC0),
+        (0x899D2319, 0x8FFE8BD8),
+        (0x862D1C19, 0x8FEE8C30),
+        (0x862D1D37, 0x8FEE8C30),
+        (0x862D1D37, 0x8FFE8C10),
+        (0x842F1F37, 0x8FFC8D10),
+        (0x840F1F67, 0x8FFC8D10),
+        (0x844F1F77, 0x8FFE8D40),
+        (0x840D1F37, 0x8FFE8E10),
+        (0x84091F33, 0x8FE88E00),
+        (0x844D1F77, 0x8FE08E00),
+        (0x843C1FA7, 0x8FFE8E40),
+        (0x844C1F7F, 0x8FFC8F02),
+        (0x841C1FB9, 0x8FE88F04),
+        (0x842C1FC7, 0x8FFE8FD0),
+        (0x83FC1FA3, 0x8FFE8FD0),
+        (0x83FC1FA3, 0x8FFE8FC1),
+        (0x83FC1FA3, 0x8FFE8FD0),
+        (0x83FC1FA3, 0x8FEE8FC0),
+        (0x84061F77, 0x8FD08F80),
+        (0x84081F6F, 0x8FFE8FC0),
+        (0x84081F25, 0x8FFE8FE0),
+        (0x83F81F6F, 0x8FF48FC0),
+        (0x83F81F6F, 0x8FF68FE0),
+        (0x83F81F6F, 0x8FEE8FE0),
+        (0x7E2BEFF9, 0x8FE18FE6),
+        (0x84081F91, 0x8FFE8FD4),
+        (0x80081E93, 0x8FEA8FF0),
+        (0x84081FB7, 0x8FF28FFD),
+        (0x84069F27, 0x8FE48FD0),
+        (0x80040719, 0x8FF08FF8),
+        (0xD0001BCF, 0x8FFA8FFC),
+        (0xD0001BCF, 0x8FF68FFC),
+        (0xB0001BEF, 0x8FDE8FF6),
+        (0x80001B61, 0x8FFE8FFD),
+        (0x80001B9F, 0x8FFE8FF0),
+        (0x80001BCF, 0x8FDE8FFC),
+        (0x8000189F, 0x8FEE8FE0),
+        (0xC0001B27, 0x8FF88FF4),
+        (0xD0001A91, 0x8FFE8FF0),
+        (0xB0001BEF, 0x8FFE8FE4),
+        (0xD0001871, 0x8FDC8FF8),
+        (0xD0001871, 0x8FFE8FF8),
+        (0xD0001871, 0x8FFC8FFF),
+        (0xD0001871, 0x8FFC8FFF),
+        (0xB00018EF, 0x8FF48FFC),
+        (0x30001867, 0x8FFE8FFE),
+        (0xB00018EF, 0x8FFA8FF8),
+        (0xB00018EF, 0x8FFE8FF8),
+        (0xB00018EF, 0x8FFE8FF9),
+        (0xB00018EF, 0x8FFC8FF8),
+        (0xB00018EF, 0x8FFE8FF8),
+        (0x40001809, 0x8FFE8FFC),
+        (0xB00018BF, 0x8FFE8FFC),
+        (0x80001871, 0x8FFC8FFA),
+    )
+)
+
+def digest_of(ns: Sequence[int], rows: Sequence[Sequence[int]]) -> str:
+    """First 8 lowercase hex digits of SHA-256 over canonical STQ table lines.
+
+    Each row is formatted as ``<n decimal>,<f0:08x>,...\n`` in ascending ``n`` order.
+    """
+    h = hashlib.sha256()
+    for n, row in zip(ns, rows, strict=True):
+        fields = ",".join(f"{v & 0xFFFFFFFF:08x}" for v in row)
+        h.update(f"{n},{fields}\n".encode("ascii"))
+    return h.hexdigest()[:8]
+
+
+@dataclass(frozen=True, slots=True)
+class CodebookTable:
+    name: str
+    codebook: str
+    default_window: int
+    digest: str
+    n_lo: int
+    rows: tuple[Pair1Row | HashMaskRow, ...]
+
+    def rate_ns(self) -> tuple[int, ...]:
+        return tuple(self.n_lo + 2 * i for i in range(len(self.rows)))
+
+    def row_for_n(self, n: int) -> Pair1Row | HashMaskRow | None:
+        if n % 2 != 0 or n < self.n_lo:
+            return None
+        idx = (n - self.n_lo) // 2
+        if idx >= len(self.rows):
+            return None
+        return self.rows[idx]
+
+    def compute_digest(self) -> str:
+        raw_rows = [
+            r.fields_tuple() if isinstance(r, Pair1Row) else (r.mult, r.mask)
+            for r in self.rows
+        ]
+        return digest_of(self.rate_ns(), raw_rows)
+
+
+TABLES: dict[str, CodebookTable] = {
+    "pair1-w16-v1": CodebookTable(
+        name="pair1-w16-v1",
+        codebook="pair1",
+        default_window=16,
+        digest="c089b4eb",
+        n_lo=24,
+        rows=PAIR1_ROWS,
+    ),
+    "spec1-w15": CodebookTable(
+        name="spec1-w15",
+        codebook="spec1",
+        default_window=15,
+        digest="37f72431",
+        n_lo=16,
+        rows=SPEC1_W15_ROWS,
+    ),
+    "spec1-w16": CodebookTable(
+        name="spec1-w16",
+        codebook="spec1",
+        default_window=16,
+        digest="a8acacfc",
+        n_lo=16,
+        rows=SPEC1_W16_ROWS,
+    ),
+}
+
+
+def lookup_table(name: str) -> CodebookTable:
+    if name not in TABLES:
+        raise KeyError(f"unknown STQ codebook table: {name!r}")
+    return TABLES[name]
+
+
+def pair1_row(n: int) -> Pair1Row:
+    """Return the immutable PAIR1 row for even halfword count n in [24, 64]."""
+    if n % 2 != 0 or n < 24 or n > 64:
+        raise ValueError(f"PAIR1 requires even n in [24, 64], got {n}")
+    return PAIR1_ROWS[(n - 24) // 2]
