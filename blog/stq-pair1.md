@@ -41,7 +41,7 @@ template<uint N> static inline half2 trellis_unscaled_n(uint2 cw) {
 
 I originally used `metal::rotate` for `p_rot`. `@odokododok` contributed the version above, which duplicates `p` and shifts it. That compiles to a single extract on Apple Silicon and bought us 3.2% on M5 prefill and 1.2% on M1 decode.
 
-## Why I use a wider window at 3 bpw
+## Why I use a wider window at 3 bpw (bits per weight)
 
 At 2 bpw, the [encoder](../stq_codec/encode.py) picks two weights at a time, so the 16-bit window moves forward four bits per step. The twelve bits that carry over give the trellis 4,096 possible states. At 4 bpw, only eight bits carry over. That leaves 256 states.
 
