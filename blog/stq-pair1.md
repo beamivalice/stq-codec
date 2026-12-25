@@ -4,7 +4,7 @@
 
 I had a rule of thumb for how fast a big mixture-of-experts model should run on my Mac. Take the memory bandwidth and divide it by the size of the weights I need to read for one token.
 
-Then I got EXL3 running in Sushi. Going from 4 bits per weight (bpw) to 2 cut the weight traffic in half. I wasn’t expecting twice the speed, but I was expecting a lot more than I got.
+Then I got EXL3 running in Sushi (Full credit to Turboderp who invented this). Going from 4 bits per weight (bpw) to 2 cut the weight traffic in half. I wasn’t expecting twice the speed, but I was expecting a lot more than I got.
 
 I profiled it on an M1 Max and an M5 Max. Both hit the same limit. The GPU’s arithmetic units were so busy turning bits back into weights that I couldn’t use all that bandwidth.
 
