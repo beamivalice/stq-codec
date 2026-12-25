@@ -1,4 +1,4 @@
-# Why I Built STQ PAIR1
+# Escaping the ALU Wall: STQ Codec
 
 *2026-12-24 · Sushi `v2.0` · Theinruj Toranavikrai (`@beamster`)*
 
