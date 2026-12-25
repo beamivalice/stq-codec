@@ -1,6 +1,6 @@
 # STQ Codec (`PAIR1` / `SPEC1`)
 
-Reference Python codec, standalone Lean 4 formal proofs, technical write-up, and arXiv paper for **STQ (Sushi Trellis Quant)** — a 2-D codeword trellis weight format designed to eliminate the ALU bottleneck of scalar trellis decoders (`EXL3` `MCG` / `MUL1`), enable direct zero-clamp **INT8 matrix transcoding** without a BF16 round-trip, and support fractional bitrates on a **1/16 bpw** grid (`K = n/16`) per tensor or per MoE expert.
+Reference Python codec, standalone Lean 4 formal proofs, technical write-up, and tex paper for **STQ (Sushi Trellis Quant)** — a 2-D codeword trellis weight format designed to eliminate the ALU bottleneck of scalar trellis decoders (`EXL3` `MCG` / `MUL1`), enable direct zero-clamp **INT8 matrix transcoding** without a BF16 round-trip, and support fractional bitrates on a **1/16 bpw** grid (`K = n/16`) per tensor or per MoE expert.
 
 STQ is adopted across **Basalt** (NVIDIA CUDA) and **Sushi** (Apple Silicon Metal 4), with **3.05M+ combined Hugging Face downloads** across 88 repositories as of December 24, 2026.
 
