@@ -49,7 +49,7 @@ def pair_viterbi_tile(
         x_tc: Target tile in tensor-core order, shape ``(256,)``, dtype float32.
         rate: STQ tile rate (even halfword count n).
         window: ``16``, ``18``, or ``"16+18"``.
-        table: Defaults to ``pair1-v2`` with W18 from K3. Explicit W16 at K3..4 uses v1.
+        table: Defaults to ``pair1-v2`` with W18 from K3. Use ``pair1-w18-v3`` for W18 at K2..5.
         pin_pass: Pass-0 half-width in pair steps (default 64 = full tile).
 
     Returns:
@@ -62,7 +62,10 @@ def pair_viterbi_tile(
         raise ValueError(f"PAIR1 search requires W16 or W18, got W{width}")
 
     x = np.asarray(x_tc, dtype=np.float32).reshape(TILE_VALUES)
-    if table != "pair1-w16-v1" and (r.n <= 24 or (width == 18 and r.n >= 48)):
+    bounded = table == "pair1-w18-v3" or (
+        table != "pair1-w16-v1" and (r.n <= 24 or (width == 18 and r.n >= 48))
+    )
+    if bounded:
         # Match Bento on the new rows. With |weight| < 4, this keeps even
         # 256 worst-case squared residuals below the binary16 cost ceiling.
         x = np.clip(x, -11.0, 11.0)

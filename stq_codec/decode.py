@@ -281,7 +281,12 @@ def _resolve_pair1(
     name = "pair1-v2" if table is None else table
     if window is None:
         window = lookup_table(name).default_window
-    win = Window.parse(window).effective_for_rate(rate)
+    requested = Window.parse(window)
+    if name == "pair1-w18-v3":
+        if requested is not Window.W18:
+            raise ValueError("pair1-w18-v3 requires window=18")
+        return requested, pair1_row(rate.n, table=name)
+    win = requested.effective_for_rate(rate)
     # Only v1 has W16 rows at K3..4. Keep the original narrow-window decoder too.
     if table is None and (win.bits() < 16 or (win is Window.W16 and rate.n >= 48)):
         name = "pair1-w16-v1"
@@ -306,7 +311,7 @@ def decode_tile(
 ) -> np.ndarray:
     """Decode a single packed 16x16 tile (`uint16[n]`) into row-major `(16, 16)` weights.
 
-    PAIR1 defaults to ``pair1-v2`` with W18 from K3. For saved tiles pass their table and window.
+    PAIR1 defaults to ``pair1-v2`` with W18 from K3. Use ``pair1-w18-v3`` for W18 at K2..5.
     Returns raw binary16 ``uint16`` bit patterns by default, or ``float16`` when ``as_float=True``.
     """
     r = rate if isinstance(rate, Rate) else Rate(rate)

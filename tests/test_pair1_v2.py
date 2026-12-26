@@ -30,6 +30,7 @@ from stq_codec.decode import unpack_pair1_w18
 
 V1 = "pair1-w16-v1"
 V2 = "pair1-v2"
+V3 = "pair1-w18-v3"
 AUTO = "16+18"
 
 
@@ -62,6 +63,7 @@ def test_v1_packed_bytes(n: int, window: int, digest: str) -> None:
 
 @pytest.mark.parametrize("n, window, table", [
     (16, 16, V1), (66, 18, V1), (24, 16, "spec1-w16"),
+    (30, 18, V3), (82, 18, V3), (32, 16, V3), (48, AUTO, V3), (40, 18, V1),
     (16, 14, V2), (42, 18, V2), (48, 16, V2), (82, AUTO, V2),
 ])
 def test_incompatible_tables_and_windows(n, window, table) -> None:
@@ -173,3 +175,58 @@ def test_one_outlier_preserves_the_other_weights(n: int, spike: float) -> None:
     decoded = decode_tile(packed, n, as_float=True)
     mse = np.mean((tile.ravel()[1:] - decoded.ravel()[1:]) ** 2)
     assert mse < (0.45 if n == 16 else 0.24 if n == 24 else 0.05)
+
+
+def test_v3_rows_and_folded_int8() -> None:
+    assert lookup_table(V3).rate_ns() == tuple(range(32, 82, 2))
+    scales = (0x507E, 0x507E, 0x5085, 0x5086, 0x5081, 0x506E, 0x507B, 0x507B, 0x5058)
+    codes = np.arange(1 << 18, dtype=np.uint32)
+    checked = set()
+    for n in lookup_table(V3).rate_ns():
+        row = pair1_row(n, table=V3)
+        assert (row == pair1_row(n)) == (n > 48)
+        scale = int8_weight_scale("pair1", n, table=V3)
+        if n > 48:
+            assert scale == int8_weight_scale("pair1", n, table=V2)
+            continue
+        bits = scales[(n - 32) // 2]
+        assert scale.inv_sw_h_bits == bits
+        if row in checked:
+            continue
+        checked.add(row)
+        weights = decode_pair1_vec(codes, row)
+        folded = decode_pair1_vec(codes, row, folded=True)
+        # The first three rates fall one FP16 step short of the mask ceiling.
+        ceiling = np.float16(pair1_mask_ceiling(row))
+        peak = np.nextafter(ceiling, np.float16(0)) if n <= 36 else ceiling
+        assert max(np.abs(w.view(np.float16)).max() for w in weights) == peak
+        for f, w in zip(folded, weights, strict=True):
+            q, biased = folded_fma_i8(f, bits)
+            assert np.array_equal(q, unfolded_fma_i8(w, bits)[0])
+            assert int(biased.min()) >= 0x3581 and int(biased.max()) <= 0x367F
+
+
+@pytest.mark.parametrize("n", [*range(32, 50, 2), 50, 80])
+def test_v3_w18_search_and_decode(n: int) -> None:
+    rate = Rate(n)
+    x = np.random.default_rng(n).standard_normal(256).astype(np.float32)
+    cws = pair_viterbi_tile(x, rate, table=V3, pin_pass=8)
+    states, ks = expand_scalar(rate, cws)
+    packed = pack_states(rate, ks, states)
+    assert np.array_equal(unpack_pair1_w18(packed, rate), cws)
+    expected = np.column_stack(decode_pair1_vec(cws, pair1_row(n, table=V3))).ravel()
+    bits = decode_tile(packed, n, table=V3)
+    assert np.array_equal(bits.ravel()[list(TENSOR_CORE_PERM)], expected)
+    assert np.mean((x - expected.view(np.float16)) ** 2) < 0.11
+    assert np.array_equal(bits, reconstruct_inner(packed[None, None], n, table=V3, window=18))
+    assert np.array_equal(bits, decode_tile(packed, n)) == (n > 48)
+
+
+def test_v3_bounds_low_rate_targets_without_changing_input() -> None:
+    tile = np.random.default_rng(18).standard_normal((16, 16)).astype(np.float32)
+    tile[0, :3] = np.nan, np.inf, -1e6
+    original = tile.copy()
+    clean = np.nan_to_num(tile.clip(-11, 11))
+    packed = encode_tile(tile, 32, table=V3)
+    np.testing.assert_array_equal(tile, original)
+    assert np.array_equal(packed, encode_tile(clean, 32, table=V3, window=18))

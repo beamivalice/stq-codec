@@ -51,7 +51,7 @@ The plot on the right is why I didn’t stick with a 16-bit window everywhere. F
 
 In `16+18` mode I switch from a 16-bit window (W16) to an 18-bit window (W18) at 3 bpw. That quadruples the number of states. The file stays the same size because those bits are already there.
 
-I tune the masks and multiplier for each rate and compile them into the Metal kernels. The [original table](../stq_codec/tables.py) had 21 rates. [Python and Bento](../README.md#choosing-a-pair1-table) now cover 1 to 5 bpw in steps of 1/8. Splitting the budget across projections gives me 1/16 bpw steps.
+I tune the masks and multiplier for each rate and compile them into the Metal kernels. [Python and Bento](../README.md#choosing-a-pair1-table) cover 1 to 5 bpw in steps of ⅛.
 
 ## Two bytes per lane
 
@@ -74,7 +74,7 @@ At fractional rates the offsets get messier. Here are the four loaders we shippe
 
 ![Four PAIR1 loaders and model throughput in Sushi v1.11.2](assets/stq-pair1-m1-shortcut.png)
 
-## The 33rd bit
+## Decode speed
 
 I timed one synthetic MoE layer on my 64-core M5 Ultra. With W18, going from 4 to 4.125 bpw used to cost me nearly 4 µs. Why so much for an extra eighth of a bit?
 
@@ -82,11 +82,37 @@ Each lane handles eight weights. At 4 bpw it advances exactly one 32-bit word. A
 
 [Sharing that word](https://github.com/beamivalice/sushi/pull/1567) cut W18 decode time by **9.8% to 10.7%** across the eight rates above 4 bpw. In the [same tests](assets/stq-pair1-w18-comparison.csv), sharing one word between two lanes at 2 bpw cut W18 latency by 26.6%. W16 was still faster there.
 
-![Single-token PAIR1 decode on a 64-core M5 Ultra. W18 took 29.58 µs per routed layer at 4 bpw, 30.43 µs at 4.125 and 30.28 µs at 5.](assets/stq-pair1-decode-m5-ultra.png)
+![Single-token PAIR1 decode on a 64-core M5 Ultra. W18 took 29.62 µs per routed layer at 4 bpw and 30.63 µs at 4.125.](assets/stq-pair1-decode-m5-ultra.png)
 
-I reran [the full range](assets/stq-pair1-decode-m5-ultra.csv) with the new kernel. W18 went from 29.58 µs at 4 bpw to 30.43 µs at 4.125 bpw, a difference of **0.85 µs**.
+I [reran the sweep](assets/stq-pair1-decode-m5-ultra.csv) with the new W18 table. At 4 bpw I got **29.62 µs** per layer. At 4.125 it took **30.63 µs**. The bigger jump now comes much earlier, between 2.25 and 2.375 bpw.
 
-Existing packs won’t see these gains yet. Sushi’s model loader only accepts W18 from 2.75 to 4 bpw.
+I used [Sushi’s model kernels](https://github.com/beamivalice/sushi/pull/1570) for all 25 W18 rates and for W16 from 1.625 bpw up. The first five W16 points come from my earlier standalone test on the same Mac.
+
+## Quality
+
+Had I picked the right place to switch to W18? I tried 12,800 sets of constants at each of nine rates from 2 to 3 bpw. I picked the winners on synthetic data, then tested them on 73,728 tiles from 16 Hy4.1-Flash experts.
+
+![W18 has lower reconstruction error at all 17 shared rates from 2 to 4 bpw](assets/stq-pair1-quality.png)
+
+The lines never cross. At the same file size, W18 cut mean squared error by **1.36% at 2 bpw, 2.97% at 3 and 4.45% at 4**. But in all 16 cases where I could give W16 another ⅛ bit, it beat W18 at the lower rate.
+
+Most of that gain at 3 bpw came from the wider window. Keeping W18 and swapping the old v2 constants for the new ones shaved just 0.017% off the error.
+
+Both lines climb because I plotted how far the error sits above the Gaussian reference, `2^(-2K)`. The [raw errors](assets/stq-pair1-quality.csv) fall as you add bits. I haven’t tested a whole model with these rows yet.
+
+## Encode cost
+
+At 2.5 bpw, W18 gave me **1.89% less error**. Two extra bits meant four times as many candidates to score. Why was the search taking ten times as long?
+
+I’d been calculating the same pair of weights at every step. All 262,144 pairs fit in 1 MiB. I [calculated them once](https://github.com/beamivalice/sushi/pull/1572) and shared each lookup across four tiles. That cut W18 from **239.6 to 104.5 seconds per billion weights** at 2.5 bpw. I got the same packed bytes back.
+
+![Bento trellis search on a 64-core M5 Ultra at 2.5 bpw took 23.6 seconds per billion weights with W16 and 104.5 with W18](assets/stq-pair1-encode-m5-ultra.png)
+
+W16 took 23.6 seconds, so I was still paying **4.42×** for W18. With [W16’s shortcut turned off](assets/stq-pair1-encode-m5-ultra.csv), it took 28.2 seconds and the ratio fell to **3.71×**. At the default settings I got below 4× from 3 to 3.375 bpw. At 3.5, W16 gets faster again.
+
+I timed eight batches of 3,072 tiles per rate after warm-up, alternating kernels and running the rates in both directions. Other builds ran on the Mac during part of the test. The times include packing and reconstruction. Loading the model and fitting scales take extra time.
+
+I’d stick with W16 while iterating on a pack at 2.5 bpw. If I’m only encoding once and the file size is fixed, I can ask [Bento and Sushi](https://github.com/beamivalice/sushi/pull/1570) for `pair1-w18-v3`. Old packs keep their own tables.
 
 ## Why 0.375?
 
@@ -135,14 +161,15 @@ import numpy as np
 from stq_codec import decode_tile, encode_tile, folded_fma_i8, int8_weight_scale
 
 tile = np.random.default_rng(0).standard_normal((16, 16)).astype(np.float32)
-packed = encode_tile(tile, rate=32)  # 32 halfwords = 2 bpw
+table = "pair1-w18-v3"
+packed = encode_tile(tile, rate=32, table=table)  # 32 halfwords = 2 bpw
 assert packed.nbytes == 64
 
-weights = decode_tile(packed, rate=32, as_float=True)
-folded = decode_tile(packed, rate=32, folded=True)
-scale = int8_weight_scale("pair1", rate=32)
+weights = decode_tile(packed, rate=32, table=table, as_float=True)
+folded = decode_tile(packed, rate=32, table=table, folded=True)
+scale = int8_weight_scale("pair1", rate=32, table=table)
 q, bits = folded_fma_i8(folded, scale.inv_sw_h_bits)
 assert 0x3581 <= bits.min() <= bits.max() <= 0x367F
 ```
 
-Run `pytest -v` for the codec tests or `bash lean/verify.sh` to check the [170 theorems](../lean/README.md) with Lean 4.37.0. I put the full benchmark tables in the [paper](../paper/stq_pair1.tex).
+Run `pytest -v` for the codec tests or `bash lean/verify.sh` to check the [170 theorems](../lean/README.md) with Lean 4.37.0. The [paper](../paper/stq_pair1.tex) has the original benchmarks.

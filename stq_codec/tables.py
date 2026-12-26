@@ -88,6 +88,20 @@ PAIR1_ROWS: tuple[Pair1Row, ...] = (
     Pair1Row(0xE2C7CE0D, 19, 0x8F428FB0, 0x8F118FE1),  # n=80
 )
 
+# The same rate can have different constants in W16, W18 v2 and W18 v3.
+PAIR1_W18_V3_ROWS: tuple[Pair1Row, ...] = (
+    Pair1Row(0x46E6161F, 19, 0x8F9A8E6E, 0x8E258FFE),  # n=32
+    Pair1Row(0x46E6161F, 19, 0x8F9A8E6E, 0x8E258FFE),  # n=34
+    Pair1Row(0x88204307, 19, 0x8FB58E56, 0x8E0A8FFE),  # n=36
+    Pair1Row(0x88204307, 19, 0x8FB48E56, 0x8E0B8FFE),  # n=38
+    Pair1Row(0x8A794117, 19, 0x8FB48E4E, 0x8E1B8FFE),  # n=40
+    Pair1Row(0xCA214107, 19, 0x8F908EC6, 0x8E228FFE),  # n=42
+    Pair1Row(0xCA214107, 19, 0x8F928E8E, 0x8E2D8FFE),  # n=44
+    Pair1Row(0xCA214107, 19, 0x8F928E8E, 0x8E2D8FFE),  # n=46
+    Pair1Row(0xCA214107, 19, 0x8FD48ECA, 0x8E6F8FFA),  # n=48
+    *PAIR1_ROWS[17:],  # n=50..80
+)
+
 # Immutable spec1-w15 rows for even n = 16, 18, ..., 128 (K = 1.000..8.000 bpw).
 # Digest: 37f72431
 SPEC1_W15_ROWS: tuple[HashMaskRow, ...] = tuple(
@@ -274,6 +288,14 @@ TABLES: dict[str, CodebookTable] = {
         digest="8ce0c41f",
         n_lo=16,
         rows=PAIR1_ROWS,
+    ),
+    "pair1-w18-v3": CodebookTable(
+        name="pair1-w18-v3",
+        codebook="pair1",
+        default_window=18,
+        digest="9ed5fd49",
+        n_lo=32,
+        rows=PAIR1_W18_V3_ROWS,
     ),
     "spec1-w15": CodebookTable(
         name="spec1-w15",
