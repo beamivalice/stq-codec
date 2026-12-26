@@ -4,19 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+
 import numpy as np
 
 from .decode import (
     Codebook,
     Rate,
     Window,
-    decode_hash_mask,
+    _resolve_pair1,
     decode_mcg,
     decode_mul1,
     decode_pair1_vec,
     f16_bits_to_f32,
 )
-from .tables import HashMaskRow, Pair1Row, lookup_table, pair1_row
+from .tables import HashMaskRow, Pair1Row, lookup_table
 
 # Binary16 magic biases:
 #   0x3600 = 0.375h = 1536 * 2^-12 (ULP = 2^-12, folded path)
@@ -41,8 +42,7 @@ class Int8WeightScale:
 def pair1_mask_ceiling(row: Pair1Row) -> float:
     """Exact O(1) bitmask magnitude ceiling ``max(|h_lo + h_hi|) * scale`` for a PAIR1 row.
 
-    Proved exact over all 2^18 W18 states and bit-identical for ``inv_sw_h_bits`` across
-    all 21 PAIR1 rates (W16, W18, and 16+18).
+    The masks determine this bound independently of the active window width.
     """
     scale_h = np.float16(row.scale)
     m0_lo = np.uint16(row.mask0 & 0x7FFF).view(np.float16)
@@ -70,16 +70,15 @@ def int8_weight_scale(
     codebook: Codebook | str,
     rate: Rate | int,
     *,
-    window: Window | int | str = Window.W16,
+    window: Window | int | str | None = None,
     table: str | None = None,
 ) -> Int8WeightScale:
     """Return the exact algebraic INT8 quantization scale for ``(codebook, rate, window)``."""
     r = rate if isinstance(rate, Rate) else Rate(rate)
     cb = Codebook(codebook)
-    win = Window.parse(window).effective_for_rate(r)
 
     if cb is Codebook.PAIR1:
-        row = pair1_row(r.n)
+        win, row = _resolve_pair1(r, window, table)
         if win in (Window.W16, Window.W18):
             return int8_weight_scale_from_max_abs(max(pair1_mask_ceiling(row), 1e-6))
         cws = np.arange(1 << win.bits(), dtype=np.uint32)
@@ -90,6 +89,7 @@ def int8_weight_scale(
         )
         return int8_weight_scale_from_max_abs(max(mx, 1e-6))
 
+    win = Window.parse(Window.W16 if window is None else window).effective_for_rate(r)
     limit = 1 << win.bits()
     if cb is Codebook.SPEC1:
         tbl_name = table or f"spec1-w{win.bits()}"

@@ -8,7 +8,7 @@ import pytest
 from stq_codec import (
     FOLDED_MAGIC_BIAS_BITS,
     HAD_DIM,
-    PAIR1_ROWS,
+    PAIR1_V1_ROWS,
     TABLES,
     TENSOR_CORE_PERM,
     TILE,
@@ -20,13 +20,11 @@ from stq_codec import (
     decode_pair1_vec,
     decode_tile,
     encode_tile,
-    expand_scalar,
     finish_output,
     folded_fma_i8,
     from_pair_major,
     hadamard128,
     int8_weight_scale,
-    ksteps,
     pack_i8_4,
     pack_states,
     pair1_mask_ceiling,
@@ -41,10 +39,13 @@ from stq_codec import (
 )
 from stq_codec.int8 import f16_fma_bits_rational
 
+V1 = "pair1-w16-v1"
+
 
 def test_pinned_table_digests() -> None:
     expected = {
         "pair1-w16-v1": "c089b4eb",
+        "pair1-v2": "8ce0c41f",
         "spec1-w15": "37f72431",
         "spec1-w16": "a8acacfc",
     }
@@ -56,10 +57,10 @@ def test_pinned_table_digests() -> None:
 
 
 def test_pair1_table_structural_invariants() -> None:
-    assert len(PAIR1_ROWS) == 21
-    for i, row in enumerate(PAIR1_ROWS):
+    assert len(PAIR1_V1_ROWS) == 21
+    for i, row in enumerate(PAIR1_V1_ROWS):
         n = 24 + 2 * i
-        assert pair1_row(n) == row
+        assert pair1_row(n, table=V1) == row
         # Odd multiplier (bijective mod 2^32)
         assert (row.mult & 1) == 1
         # Mask clears exponent bits 14..12 in both FP16 halves -> exp <= 3 -> no NaN/Inf
@@ -85,13 +86,13 @@ def test_int8_scales_and_exhaustive_zero_wraparound() -> None:
     }
     cws_w16 = np.arange(1 << 16, dtype=np.uint32)
     for n, want_bits in expected_inv_bits.items():
-        scale = int8_weight_scale(Codebook.PAIR1, n, window=Window.W16)
+        scale = int8_weight_scale(Codebook.PAIR1, n, table=V1, window=Window.W16)
         assert scale.inv_sw_h_bits == want_bits
         if n >= 44:
-            scale18 = int8_weight_scale(Codebook.PAIR1, n, window=Window.W18)
+            scale18 = int8_weight_scale(Codebook.PAIR1, n, table=V1, window=Window.W18)
             assert scale18.inv_sw_h_bits == want_bits
 
-        row = pair1_row(n)
+        row = pair1_row(n, table=V1)
         # Exhaustive check across all 65,536 W16 codewords: folded == unfolded & strictly in [0x3581, 0x367F]
         w0_f, w1_f = decode_pair1_vec(cws_w16, row, folded=True)
         w0_u, w1_u = decode_pair1_vec(cws_w16, row, folded=False)
@@ -113,8 +114,8 @@ def test_int8_scales_and_exhaustive_zero_wraparound() -> None:
 
 
 def test_folded_fma_matches_exact_rational_binary16() -> None:
-    row = pair1_row(32)
-    scale = int8_weight_scale(Codebook.PAIR1, 32, window=Window.W16)
+    row = pair1_row(32, table=V1)
+    scale = int8_weight_scale(Codebook.PAIR1, 32, table=V1, window=Window.W16)
     rng = np.random.default_rng(42)
     sample_cws = rng.integers(0, 1 << 16, size=256, dtype=np.uint32)
     w0_f, _ = decode_pair1_vec(sample_cws, row, folded=True)
@@ -160,9 +161,9 @@ def test_hadamard128_is_orthogonal_involution() -> None:
 def test_viterbi_encode_decode_exact_roundtrip_w16(n: int) -> None:
     rng = np.random.default_rng(1000 + n)
     tile = rng.standard_normal((TILE, TILE)).astype(np.float32)
-    packed = encode_tile(tile, n, window=Window.W16)
+    packed = encode_tile(tile, n, table=V1, window=Window.W16)
     assert packed.shape == (n,)
-    decoded = decode_tile(packed, n, codebook=Codebook.PAIR1, window=Window.W16, as_float=True)
+    decoded = decode_tile(packed, n, codebook=Codebook.PAIR1, table=V1, window=Window.W16, as_float=True)
     assert decoded.shape == (TILE, TILE)
     # Check MSRE is reasonable (< 0.16 at K=1.5, < 0.08 at K=2, < 0.01 at K=4)
     msre = float(np.sum((tile - decoded.astype(np.float32)) ** 2) / np.sum(tile ** 2))
@@ -170,9 +171,9 @@ def test_viterbi_encode_decode_exact_roundtrip_w16(n: int) -> None:
 
     # Verify exact state-to-decode identity
     x_tc = tile.reshape(-1)[list(TENSOR_CORE_PERM)]
-    cws = pair_viterbi_tile(x_tc, n, window=Window.W16)
-    row = pair1_row(n)
-    got_bits = decode_tile(packed, n, codebook=Codebook.PAIR1, window=Window.W16).reshape(-1)
+    cws = pair_viterbi_tile(x_tc, n, table=V1, window=Window.W16)
+    row = pair1_row(n, table=V1)
+    got_bits = decode_tile(packed, n, codebook=Codebook.PAIR1, table=V1, window=Window.W16).reshape(-1)
     for j in range(128):
         w0, w1 = decode_pair1(int(cws[j]), row)
         assert int(got_bits[TENSOR_CORE_PERM[2 * j]]) == w0

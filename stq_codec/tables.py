@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 HASH_MASK_SCALE: int = 4096
 MCG_MULT: int = 0xCBAC1FED
@@ -22,7 +22,7 @@ class HashMaskRow:
 
 @dataclass(frozen=True, slots=True)
 class Pair1Row:
-    """2-D codeword PAIR1 row for even tile halfword count n in [24, 64]."""
+    """2-D codeword PAIR1 row for one even tile halfword count n."""
 
     mult: int
     rot: int
@@ -36,7 +36,7 @@ class Pair1Row:
 
 # Immutable pair1-w16-v1 rows for even n = 24, 26, ..., 64 (K = 1.500..4.000 bpw).
 # Digest: c089b4eb
-PAIR1_ROWS: tuple[Pair1Row, ...] = (
+PAIR1_V1_ROWS: tuple[Pair1Row, ...] = (
     Pair1Row(0x58F41BF3, 3, 0x8ED78C13, 0x8EEE8C03),  # n=24 (1.500 bpw)
     Pair1Row(0x58F41BF3, 3, 0x8ED78C13, 0x8EEE8C03),  # n=26 (1.625 bpw)
     Pair1Row(0x7AA2BE15, 3, 0x8ED78C13, 0x8ECE8C03),  # n=28 (1.750 bpw)
@@ -58,6 +58,34 @@ PAIR1_ROWS: tuple[Pair1Row, ...] = (
     Pair1Row(0xE2C7FC0D, 19, 0x8F408FA0, 0x8F118FC9),  # n=60 (3.750 bpw)
     Pair1Row(0xE2C7FC0D, 19, 0x8F408FA0, 0x8F118FC9),  # n=62 (3.875 bpw)
     Pair1Row(0xE2C7FC0D, 19, 0x8F408FA0, 0x8F118FC9),  # n=64 (4.000 bpw)
+)
+
+# pair1-v2 uses W16 below n=48 and W18 from n=48 in mixed-window mode.
+# The middle rates retain the exact v1 rows, including the W18 overlap at n=44,46.
+PAIR1_ROWS: tuple[Pair1Row, ...] = (
+    Pair1Row(0x58F61A13, 3, 0x8E358B23, 0x8EFA8913),  # n=16
+    Pair1Row(0x58F61BF3, 3, 0x8E318A23, 0x8EFE8803),  # n=18
+    Pair1Row(0x58F61BF3, 3, 0x8E318A23, 0x8EFE8803),  # n=20
+    Pair1Row(0x58F41C0B, 3, 0x8E6D8AA8, 0x8EFA8917),  # n=22
+    Pair1Row(0xD9141C2B, 3, 0x8E1E8C11, 0x8F508999),  # n=24
+    *PAIR1_V1_ROWS[1:12],  # n=26..46
+    Pair1Row(0xCA214107, 19, 0x8F908ECE, 0x8E2F8FFE),  # n=48
+    Pair1Row(0xA28A40F1, 19, 0x8F408FA0, 0x8F118FC9),  # n=50
+    Pair1Row(0xA28A40F1, 19, 0x8F408FA0, 0x8F118FC9),  # n=52
+    Pair1Row(0xA28A40F1, 19, 0x8F408FA0, 0x8F118FC9),  # n=54
+    Pair1Row(0xE6CE3F17, 19, 0x8F6E8F58, 0x8EAF8FBC),  # n=56
+    Pair1Row(0x866395E5, 19, 0x8F538FA0, 0x8F068FC9),  # n=58
+    Pair1Row(0xEA457C6D, 19, 0x8F408FA0, 0x8F118FC9),  # n=60
+    Pair1Row(0x9BDE15B9, 19, 0x8F408FA8, 0x8F118FC1),  # n=62
+    Pair1Row(0x9BDE15B9, 19, 0x8F408FA8, 0x8F118FC1),  # n=64
+    Pair1Row(0x9BDE15B9, 19, 0x8F508FAA, 0x8F018FC3),  # n=66
+    Pair1Row(0x9BDE15B9, 19, 0x8F408FA8, 0x8F118FC1),  # n=68
+    Pair1Row(0xE4C7CE0D, 19, 0x8F408FB2, 0x8F918F89),  # n=70
+    Pair1Row(0xE4C7CE0D, 19, 0x8F408FB2, 0x8F918F89),  # n=72
+    Pair1Row(0xE4C7CE0D, 19, 0x8F408FB2, 0x8F918F89),  # n=74
+    Pair1Row(0xE4C7CE0D, 19, 0x8F408FB2, 0x8F918F89),  # n=76
+    Pair1Row(0xE4C7CE0D, 19, 0x8F408FB2, 0x8F918F89),  # n=78
+    Pair1Row(0xE2C7CE0D, 19, 0x8F428FB0, 0x8F118FE1),  # n=80
 )
 
 # Immutable spec1-w15 rows for even n = 16, 18, ..., 128 (K = 1.000..8.000 bpw).
@@ -206,7 +234,7 @@ def digest_of(ns: Sequence[int], rows: Sequence[Sequence[int]]) -> str:
 class CodebookTable:
     name: str
     codebook: str
-    default_window: int
+    default_window: int | str
     digest: str
     n_lo: int
     rows: tuple[Pair1Row | HashMaskRow, ...]
@@ -237,6 +265,14 @@ TABLES: dict[str, CodebookTable] = {
         default_window=16,
         digest="c089b4eb",
         n_lo=24,
+        rows=PAIR1_V1_ROWS,
+    ),
+    "pair1-v2": CodebookTable(
+        name="pair1-v2",
+        codebook="pair1",
+        default_window="16+18",
+        digest="8ce0c41f",
+        n_lo=16,
         rows=PAIR1_ROWS,
     ),
     "spec1-w15": CodebookTable(
@@ -264,8 +300,11 @@ def lookup_table(name: str) -> CodebookTable:
     return TABLES[name]
 
 
-def pair1_row(n: int) -> Pair1Row:
-    """Return the immutable PAIR1 row for even halfword count n in [24, 64]."""
-    if n % 2 != 0 or n < 24 or n > 64:
-        raise ValueError(f"PAIR1 requires even n in [24, 64], got {n}")
-    return PAIR1_ROWS[(n - 24) // 2]
+def pair1_row(n: int, *, table: str | None = None) -> Pair1Row:
+    """Return the PAIR1 row for n, using the current mixed-window table by default."""
+    tbl = lookup_table("pair1-v2" if table is None else table)
+    row = tbl.row_for_n(n)
+    if tbl.codebook != "pair1" or row is None:
+        raise ValueError(f"table {tbl.name!r} has no PAIR1 row for n={n}")
+    assert isinstance(row, Pair1Row)
+    return row
