@@ -102,15 +102,17 @@ Both lines climb because I plotted how far the error sits above the Gaussian ref
 
 ## Encode cost
 
-At 2.5 bpw, **1.89% less error** cost me **10.3 times as long** in Bento’s search. That works out to 24 seconds per billion weights with W16 and just over four minutes with W18.
+At 2.5 bpw, W18 gave me **1.89% less error**. Two extra bits meant four times as many candidates to score. Why was the search taking ten times as long?
 
-![Bento trellis search on a 64-core M5 Ultra at 2.5 bpw took 23.6 seconds per billion weights with W16 and 242.5 with W18](assets/stq-pair1-encode-m5-ultra.png)
+I’d been calculating the same pair of weights at every step. All 262,144 pairs fit in 1 MiB. I [calculated them once](https://github.com/beamivalice/sushi/pull/1572) and shared each lookup across four tiles. That cut W18 from **239.6 to 104.5 seconds per billion weights** at 2.5 bpw. I got the same packed bytes back.
 
-Bento takes shortcuts on W16 at that rate. Even with the [shortcuts turned off](assets/stq-pair1-encode-m5-ultra.csv), I got 28 seconds per billion weights. W18 has four times as many states to keep track of, and at 2 bpw just one row of costs fills 32 KiB of shared memory.
+![Bento trellis search on a 64-core M5 Ultra at 2.5 bpw took 23.6 seconds per billion weights with W16 and 104.5 with W18](assets/stq-pair1-encode-m5-ultra.png)
 
-I timed eight batches of 3,072 tiles per rate on the same Mac. That includes packing and reconstruction. Loading the model and fitting scales take extra time. For the quality test I used a full two-pass search on both windows.
+W16 took 23.6 seconds, so I was still paying **4.42×** for W18. With [W16’s shortcut turned off](assets/stq-pair1-encode-m5-ultra.csv), it took 28.2 seconds and the ratio fell to **3.71×**. At the default settings I got below 4× from 3 to 3.375 bpw. At 3.5, W16 gets faster again.
 
-I’d keep W16 at 2.5 bpw while iterating on a pack. If the file size is fixed and I’m only encoding once, I can ask [Bento and Sushi](https://github.com/beamivalice/sushi/pull/1570) for `pair1-w18-v3`. Old packs keep their own tables.
+I timed eight batches of 3,072 tiles per rate after warm-up, alternating kernels and running the rates in both directions. Other builds ran on the Mac during part of the test. The times include packing and reconstruction. Loading the model and fitting scales take extra time.
+
+I’d stick with W16 while iterating on a pack at 2.5 bpw. If I’m only encoding once and the file size is fixed, I can ask [Bento and Sushi](https://github.com/beamivalice/sushi/pull/1570) for `pair1-w18-v3`. Old packs keep their own tables.
 
 ## Why 0.375?
 
