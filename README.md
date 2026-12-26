@@ -14,7 +14,7 @@ STQ is adopted across **Basalt** (NVIDIA CUDA) and **Sushi** (Apple Silicon Meta
   - [`encode.py`](stq_codec/encode.py): Reference 2-pass tail-biting 2-D `PAIR1` Viterbi tile encoder (`W16`, `W18`, `"16+18"`) + `pack_states`.
 - [`tests/`](tests/) — Self-contained `pytest` suite covering table digests, pack/unpack bijection across all 57 rates, exhaustive INT8 checks for PAIR1 W16 and W18, rational binary16 FMA parity, and Viterbi round-trips.
 - [`lean/`](lean/) — **7 standalone, repo-agnostic Lean 4.37.0 codec proof modules** (**170 public theorems**, 0 `sorry`, 0 custom axioms, Lean core + `Std`/`bv_decide` only). See [`lean/README.md`](lean/README.md).
-- [`blog/`](blog/) — Technical engineering write-up ([`blog/stq-pair1.md`](blog/stq-pair1.md)) with 6 Retina architecture and benchmark diagrams ([`blog/assets/`](blog/assets/)).
+- [`blog/`](blog/) — [How I built PAIR1](blog/stq-pair1.md), with [diagrams and benchmark data](blog/assets/).
 - [`paper/`](paper/) — Formal arXiv LaTeX preprint ([`paper/stq_pair1.tex`](paper/stq_pair1.tex), [`paper/references.bib`](paper/references.bib)).
 
 ## Quick Start

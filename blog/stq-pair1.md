@@ -1,6 +1,6 @@
 # Escaping the ALU Wall: STQ Codec
 
-*2026-12-24 · Sushi `v2.0` · Theinruj Toranavikrai (`@beamster`)*
+*2026-12-24 · Updated 2026-12-26 · Sushi `v2.0` · Theinruj Toranavikrai (`@beamster`)*
 
 I had a rule of thumb for how fast a big mixture-of-experts model should run on my Mac. Take the memory bandwidth and divide it by the size of the weights I need to read for one token.
 
@@ -49,9 +49,9 @@ At 2 bpw, the [encoder](../stq_codec/encode.py) picks two weights at a time, so 
 
 The plot on the right is why I didn’t stick with a 16-bit window everywhere. From 1.5 to 2.625 bpw, `PAIR1` reconstructed the weights a little more accurately than `MCG`. By 3 bpw it was worse.
 
-In `16+18` mode I look two bits further back once I hit 3 bpw. That quadruples the number of states. The file stays the same size because those bits are already there.
+In `16+18` mode I switch from a 16-bit window (W16) to an 18-bit window (W18) at 3 bpw. That quadruples the number of states. The file stays the same size because those bits are already there.
 
-I also got better results tuning the masks and multiplier for each rate. We keep the [21 sets of constants](../stq_codec/tables.py) in a table and compile them into the Metal kernels. I can pick a rate for each tensor or group of experts in steps of 1/8 bpw, with no table lookup in the loop. Splitting the budget across projections gives me 1/16 bpw steps.
+I tune the masks and multiplier for each rate and compile them into the Metal kernels. The [original table](../stq_codec/tables.py) had 21 rates. [Python and Bento](../README.md#choosing-a-pair1-table) now cover 1 to 5 bpw in steps of 1/8. Splitting the budget across projections gives me 1/16 bpw steps.
 
 ## Two bytes per lane
 
@@ -70,9 +70,23 @@ return uint4(extract_bits(v, 12u, 16u), extract_bits(v, 8u, 16u),
 
 One shuffle gives me all four windows at offsets 12, 8, 4 and 0. I didn’t even need a special case for lane 0. It gets the bits from lane 31.
 
-At fractional rates the offsets get messier. The same trick often saves a third memory load. We ended up with four versions of the loader.
+At fractional rates the offsets get messier. Here are the four loaders we shipped in `v1.11.2`.
 
-![Four ways to load PAIR1 codewords and their performance with the new Metal kernels](assets/stq-pair1-m1-shortcut.png)
+![Four PAIR1 loaders and model throughput in Sushi v1.11.2](assets/stq-pair1-m1-shortcut.png)
+
+## The 33rd bit
+
+I timed one synthetic MoE layer on my 64-core M5 Ultra. With W18, going from 4 to 4.125 bpw used to cost me nearly 4 µs. Why so much for an extra eighth of a bit?
+
+Each lane handles eight weights. At 4 bpw it advances exactly one 32-bit word. At 4.125 bpw it advances 33 bits. I was loading a third word that the previous lane already had.
+
+[Sharing that word](https://github.com/beamivalice/sushi/pull/1567) cut W18 decode time by **9.8% to 10.7%** across the eight rates above 4 bpw. In the [same tests](assets/stq-pair1-w18-comparison.csv), sharing one word between two lanes at 2 bpw cut W18 latency by 26.6%. W16 was still faster there.
+
+![Single-token PAIR1 decode on a 64-core M5 Ultra. W18 took 29.58 µs per routed layer at 4 bpw, 30.43 µs at 4.125 and 30.28 µs at 5.](assets/stq-pair1-decode-m5-ultra.png)
+
+I reran [the full range](assets/stq-pair1-decode-m5-ultra.csv) with the new kernel. W18 went from 29.58 µs at 4 bpw to 30.43 µs at 4.125 bpw, a difference of **0.85 µs**.
+
+Existing packs won’t see these gains yet. Sushi’s model loader only accepts W18 from 2.75 to 4 bpw.
 
 ## Why 0.375?
 
@@ -92,7 +106,7 @@ So if the scaled weight rounds to 5, the fused multiply-add gives me `0x3605`. I
 
 ![FP16 bias, signed byte layout and the six INT8 scale constants](assets/stq-pair1-int8-transcode.png)
 
-What worried me was a weight rounding to 128. The low byte would read as −128, flipping the sign of one of the largest weights in the block. We [proved in Lean](../lean/pair1/Pair1SWAR.lean) that every codeword at all 21 rates rounds to a value between −127 and 127, so I could leave out the clamp.
+What worried me was a weight rounding to 128. The low byte would read as −128, flipping the sign of one of the largest weights in the block. We [proved in Lean](../lean/pair1/Pair1SWAR.lean) that every codeword at the original 21 rates rounds to a value between −127 and 127, so I could leave out the clamp.
 
 On the M5 Max, the INT8 kernel beat FP16 on 28 of the 30 dense projection shapes we tested.
 
