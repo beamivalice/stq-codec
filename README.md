@@ -62,6 +62,8 @@ weights = decode_tile(packed, rate, as_float=True)
 scale = int8_weight_scale("pair1", rate)
 ```
 
+On the newly searched rows, both encoders limit each search target to ±11 and treat NaN as zero. This keeps one outlier from saturating the FP16 path costs for an entire tile. The input array stays untouched.
+
 **Reading existing data**
 
 Keep the table and window with raw tiles. The same bytes at K1.5, for example, now decode to different weights. For older tiles pass `table="pair1-w16-v1"` and the original window. When reading a Bento file, use each tensor's `table`, `window` and `n` from `stq_tensors`. The same arguments work with `reconstruct_inner` and `reconstruct_public`. The latter follows the FP32 accumulation order in `bento dequant` so the final FP16 rounding agrees.

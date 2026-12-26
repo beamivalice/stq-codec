@@ -62,6 +62,11 @@ def pair_viterbi_tile(
         raise ValueError(f"PAIR1 search requires W16 or W18, got W{width}")
 
     x = np.asarray(x_tc, dtype=np.float32).reshape(TILE_VALUES)
+    if table != "pair1-w16-v1" and (r.n <= 24 or (width == 18 and r.n >= 48)):
+        # Match Bento on the new rows. With |weight| < 4, this keeps even
+        # 256 worst-case squared residuals below the binary16 cost ceiling.
+        x = np.clip(x, -11.0, 11.0)
+        x[np.isnan(x)] = 0.0
     w0, w1 = _build_pair_lut(row, width)
     ks = ksteps(r)
     kmin = min(ks)
