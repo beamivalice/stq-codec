@@ -159,3 +159,17 @@ def test_bento_reconstruction(n: int, table: str, expected: str) -> None:
     decoded = reconstruct_public(packed, suh, svh, n, table=table)
     digest = hashlib.sha256(decoded.astype("<f2").tobytes()).hexdigest()
     assert digest == expected
+
+
+@pytest.mark.parametrize("n, spike", [(16, 270.0), (24, -270.0), (48, np.nan), (74, np.inf), (80, -np.inf)])
+def test_one_outlier_preserves_the_other_weights(n: int, spike: float) -> None:
+    tile = np.random.default_rng(n).standard_normal((16, 16)).astype(np.float32)
+    tile[0, 0] = spike
+    original = tile.copy()
+    packed = encode_tile(tile, n, pin_pass=8)
+    assert np.array_equal(tile, original, equal_nan=True)
+    tile[0, 0] = 0.0 if np.isnan(spike) else np.copysign(11.0, spike)
+    assert np.array_equal(packed, encode_tile(tile, n, pin_pass=8))
+    decoded = decode_tile(packed, n, as_float=True)
+    mse = np.mean((tile.ravel()[1:] - decoded.ravel()[1:]) ** 2)
+    assert mse < (0.45 if n == 16 else 0.24 if n == 24 else 0.05)
