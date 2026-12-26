@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+
 import numpy as np
 
-from .hadamard import HAD_DIM, hadamard128
+from .hadamard import H128, HAD_DIM
 from .tables import (
     MCG_MULT,
     MUL1_MULT,
@@ -77,7 +78,7 @@ class Rate:
     @classmethod
     def from_k(cls, k: float) -> Rate:
         n_float = k * 16.0
-        n = int(round(n_float))
+        n = round(n_float)
         if abs(n_float - n) > 1e-9:
             raise ValueError(f"rate K={k} is not on the 1/16 bpw grid")
         return cls(n=n)
@@ -273,30 +274,48 @@ def unpack_pair1_w18(words: np.ndarray, rate: Rate) -> np.ndarray:
     return out
 
 
+def _resolve_pair1(
+    rate: Rate, window: Window | int | str | None, table: str | None
+) -> tuple[Window, Pair1Row]:
+    """Choose the same effective window and row for encoding, decoding and INT8."""
+    name = "pair1-v2" if table is None else table
+    if window is None:
+        window = lookup_table(name).default_window
+    win = Window.parse(window).effective_for_rate(rate)
+    # Only v1 has W16 rows at K3..4. Keep the original narrow-window decoder too.
+    if table is None and (win.bits() < 16 or (win is Window.W16 and rate.n >= 48)):
+        name = "pair1-w16-v1"
+    row = pair1_row(rate.n, table=name)
+    if win is Window.W18:
+        if rate.n < 44:
+            raise ValueError(f"PAIR1-W18 requires n >= 44, got n={rate.n}")
+    elif name == "pair1-v2" and (win is not Window.W16 or rate.n >= 48):
+        raise ValueError(f"pair1-v2 requires W16 at n=16..46 or W18 at n=44..80, got W{win.bits()}, n={rate.n}")
+    return win, row
+
+
 def decode_tile(
     words: np.ndarray,
     rate: Rate | int,
     *,
     codebook: Codebook | str = Codebook.PAIR1,
-    window: Window | int | str = Window.W16,
+    window: Window | int | str | None = None,
     table: str | None = None,
     folded: bool = False,
     as_float: bool = False,
 ) -> np.ndarray:
     """Decode a single packed 16x16 tile (`uint16[n]`) into row-major `(16, 16)` weights.
 
+    PAIR1 defaults to ``pair1-v2`` with W18 from K3. For saved tiles pass their table and window.
     Returns raw binary16 ``uint16`` bit patterns by default, or ``float16`` when ``as_float=True``.
     """
     r = rate if isinstance(rate, Rate) else Rate(rate)
     cb = Codebook(codebook)
-    win = Window.parse(window).effective_for_rate(r)
     out = np.empty(TILE_VALUES, dtype=np.uint16)
 
     if cb is Codebook.PAIR1:
-        row = pair1_row(r.n)
+        win, row = _resolve_pair1(r, window, table)
         if win is Window.W18:
-            if r.n < 44:
-                raise ValueError(f"PAIR1-W18 requires n >= 44, got n={r.n}")
             cws = unpack_pair1_w18(words, r)
         else:
             cws = unpack_tile(words, r)[1::2].astype(np.uint32) & np.uint32(win.mask())
@@ -304,6 +323,7 @@ def decode_tile(
         out[_TENSOR_CORE_PERM_ARR[0::2]] = w0
         out[_TENSOR_CORE_PERM_ARR[1::2]] = w1
     else:
+        win = Window.parse(Window.W16 if window is None else window).effective_for_rate(r)
         if win is Window.W18:
             raise ValueError("W18 window is only valid for PAIR1")
         cws = unpack_tile(words, r).astype(np.uint32) & np.uint32(win.mask())
@@ -361,7 +381,7 @@ def reconstruct_inner(
     rate: Rate | int,
     *,
     codebook: Codebook | str = Codebook.PAIR1,
-    window: Window | int | str = Window.W16,
+    window: Window | int | str | None = None,
     table: str | None = None,
 ) -> np.ndarray:
     """Decode a full `[IT, OT, n]` trellis tensor into inner FP16 weights `[IT*16, OT*16]` (uint16 bits)."""
@@ -379,6 +399,15 @@ def reconstruct_inner(
     return out
 
 
+def _bento_h128(block: np.ndarray) -> np.ndarray:
+    """Match Bento's FP32 multiply and add order when rebuilding public weights."""
+    # The fast butterfly sums terms in a different order and can flip an FP16 rounding bit.
+    result = np.zeros_like(block)
+    for k in range(HAD_DIM):
+        result += block[:, k, None] * H128[k]
+    return result
+
+
 def reconstruct_public(
     trellis: np.ndarray,
     suh: np.ndarray,
@@ -386,7 +415,7 @@ def reconstruct_public(
     rate: Rate | int,
     *,
     codebook: Codebook | str = Codebook.PAIR1,
-    window: Window | int | str = Window.W16,
+    window: Window | int | str | None = None,
     table: str | None = None,
 ) -> np.ndarray:
     """Reconstruct public-space FP16 weights `W = diag(suh) H128 W_inner H128 diag(svh)`."""
@@ -401,10 +430,9 @@ def reconstruct_public(
     # Column-wise H128 in blocks of 128 rows
     for r0 in range(0, in_features, HAD_DIM):
         block = w[r0 : r0 + HAD_DIM, :]
-        w[r0 : r0 + HAD_DIM, :] = hadamard128(block.T).T
-    w *= suh_f32[:, None]
+        w[r0 : r0 + HAD_DIM, :] = _bento_h128(block.T).T
     # Row-wise H128 in blocks of 128 cols
     for c0 in range(0, out_features, HAD_DIM):
-        w[:, c0 : c0 + HAD_DIM] = hadamard128(w[:, c0 : c0 + HAD_DIM])
-    w *= svh_f32[None, :]
+        w[:, c0 : c0 + HAD_DIM] = _bento_h128(w[:, c0 : c0 + HAD_DIM])
+        w[:, c0 : c0 + HAD_DIM] *= suh_f32[:, None] * svh_f32[None, c0 : c0 + HAD_DIM]
     return w.astype(np.float16)

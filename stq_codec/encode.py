@@ -5,14 +5,14 @@ from __future__ import annotations
 import numpy as np
 
 from .decode import (
-    TILE,
-    TILE_VALUES,
     TENSOR_CORE_PERM,
+    TILE_VALUES,
     Rate,
     Window,
+    _resolve_pair1,
     decode_pair1_vec,
 )
-from .tables import pair1_row
+from .tables import Pair1Row
 
 PAIRS: int = TILE_VALUES // 2  # 128
 FULL_PIN_PASS: int = PAIRS // 2  # 64
@@ -26,9 +26,7 @@ def ksteps(rate: Rate | int) -> tuple[int, ...]:
     return tuple((((j + 1) * r.n) >> 3) - ((j * r.n) >> 3) for j in range(8))
 
 
-def _build_pair_lut(rate: Rate, window: Window) -> tuple[np.ndarray, np.ndarray]:
-    width = window.bits()
-    row = pair1_row(rate.n)
+def _build_pair_lut(row: Pair1Row, width: int) -> tuple[np.ndarray, np.ndarray]:
     cws = np.arange(1 << width, dtype=np.uint32)
     w0_bits, w1_bits = decode_pair1_vec(cws, row)
     return (
@@ -41,32 +39,35 @@ def pair_viterbi_tile(
     x_tc: np.ndarray,
     rate: Rate | int,
     *,
-    window: Window | int | str = Window.W16,
+    window: Window | int | str | None = None,
+    table: str | None = None,
     pin_pass: int = FULL_PIN_PASS,
 ) -> np.ndarray:
     """Run exact 2-pass tail-biting 2-D PAIR1 Viterbi search on a 256-weight tensor-core tile.
 
     Args:
         x_tc: Target tile in tensor-core order, shape ``(256,)``, dtype float32.
-        rate: STQ tile rate (even ``n`` in ``[24, 64]``).
+        rate: STQ tile rate (even halfword count n).
         window: ``16``, ``18``, or ``"16+18"``.
+        table: Defaults to ``pair1-v2`` with W18 from K3. Explicit W16 at K3..4 uses v1.
         pin_pass: Pass-0 half-width in pair steps (default 64 = full tile).
 
     Returns:
         Array of 128 full-width pair codewords (``uint32[128]``).
     """
     r = rate if isinstance(rate, Rate) else Rate(rate)
-    win = Window.parse(window).effective_for_rate(r)
+    win, row = _resolve_pair1(r, window, table)
     width = win.bits()
-    if width not in (16, 18) or (width == 18 and r.n < 44):
-        raise ValueError(f"PAIR1 search supports W16 (n=24..64) and W18 (n=44..64), got W{width}, n={r.n}")
+    if width not in (16, 18):
+        raise ValueError(f"PAIR1 search requires W16 or W18, got W{width}")
 
     x = np.asarray(x_tc, dtype=np.float32).reshape(TILE_VALUES)
-    w0, w1 = _build_pair_lut(r, win)
+    w0, w1 = _build_pair_lut(row, width)
     ks = ksteps(r)
     kmin = min(ks)
     stride = 1 << (width - kmin)
-    back = np.empty((PAIRS, stride), dtype=np.uint8)
+    # At K5 a predecessor can use ten bits.
+    back = np.empty((PAIRS, stride), dtype=np.uint16 if max(ks) > 8 else np.uint8)
     out = np.empty(PAIRS, dtype=np.uint32)
 
     pin = 0
@@ -83,34 +84,28 @@ def pair_viterbi_tile(
             kn = ks[(pi + 1) & 7]
             sb = width - kn
             edges = 1 << sb
-            kk = 1 << kn
             t0 = np.float32(x[2 * pi])
             t1 = np.float32(x[2 * pi + 1])
 
-            best = np.full(edges, H_INF, dtype=np.float32)
-            bf = np.zeros(edges, dtype=np.uint8)
-            prev_f32 = prev.astype(np.float32) if step > 0 else None
-            edge_idx = np.arange(edges, dtype=np.uint32)
-
-            for a in range(kk):
-                base = a << sb
-                d0 = w0[base : base + edges] - t0
-                d1 = w1[base : base + edges] - t1
-                if step == 0:
-                    err = np.minimum(d0 * d0 + d1 * d1, np.float32(H_INF))
-                    if pinned:
-                        ok = ((base | edge_idx) >> np.uint32(kc)) == np.uint32(pin)
-                        err = np.where(ok, err, np.float32(H_INF))
-                else:
-                    assert prev_f32 is not None
-                    pv = prev_f32[(base | edge_idx) >> np.uint32(kc)]
-                    err = pv + d0 * d0 + d1 * d1
-                lt = err < best
-                best = np.where(lt, err, best)
-                bf = np.where(lt, np.uint8(a), bf)
-
-            curr[:edges] = best.astype(np.float16)
-            back[pi, :edges] = bf
+            # Consecutive groups of 2**kc codewords share the predecessor cw >> kc.
+            # Columns of the reshaped costs share an outgoing edge, even when
+            # two consecutive steps consume more bits than the window holds.
+            d0 = w0 - t0
+            d1 = w1 - t1
+            cost = d0 * d0
+            if step > 0:
+                by_predecessor = cost.reshape(-1, 1 << kc)
+                by_predecessor += prev[:by_predecessor.shape[0], None]
+            cost += d1 * d1
+            if step == 0 and pinned:
+                cost[:pin << kc] = H_INF
+                cost[(pin + 1) << kc:] = H_INF
+            np.fmin(cost, H_INF, out=cost)
+            candidates = cost.reshape(1 << kn, edges)
+            # argmin keeps the first branch on ties, like the strict scalar comparison.
+            branch = candidates.argmin(axis=0)
+            curr[:edges] = np.take_along_axis(candidates, branch[None, :], axis=0)[0]
+            back[pi, :edges] = branch
             prev, curr = curr, prev
 
         if p_idx == 0:
@@ -174,12 +169,13 @@ def encode_tile(
     tile_row_major: np.ndarray,
     rate: Rate | int,
     *,
-    window: Window | int | str = Window.W16,
+    window: Window | int | str | None = None,
+    table: str | None = None,
     pin_pass: int = FULL_PIN_PASS,
 ) -> np.ndarray:
     """Encode a row-major ``(16, 16)`` FP32 tile into a packed PAIR1 ``uint16[n]`` bitstream."""
     mat = np.asarray(tile_row_major, dtype=np.float32).reshape(TILE_VALUES)
     x_tc = mat[_TENSOR_CORE_PERM_ARR]
-    pair_cws = pair_viterbi_tile(x_tc, rate, window=window, pin_pass=pin_pass)
+    pair_cws = pair_viterbi_tile(x_tc, rate, window=window, table=table, pin_pass=pin_pass)
     states, ks = expand_scalar(rate, pair_cws)
     return pack_states(rate, ks, states)

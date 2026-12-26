@@ -1,9 +1,9 @@
 """Reference Python implementation of the STQ (Sushi Trellis Quant) codec."""
 
 from .decode import (
+    TENSOR_CORE_PERM,
     TILE,
     TILE_VALUES,
-    TENSOR_CORE_PERM,
     Codebook,
     Rate,
     Window,
@@ -49,6 +49,7 @@ from .tables import (
     MCG_MULT,
     MUL1_MULT,
     PAIR1_ROWS,
+    PAIR1_V1_ROWS,
     SPEC1_W15_ROWS,
     SPEC1_W16_ROWS,
     TABLES,
@@ -61,18 +62,13 @@ from .tables import (
 )
 
 __all__ = [
-    "Codebook",
-    "CodebookTable",
     "FOLDED_MAGIC_BIAS_BITS",
     "HAD_DIM",
     "HAD_SCALE",
-    "HashMaskRow",
-    "Int8WeightScale",
     "MCG_MULT",
     "MUL1_MULT",
     "PAIR1_ROWS",
-    "Pair1Row",
-    "Rate",
+    "PAIR1_V1_ROWS",
     "SPEC1_W15_ROWS",
     "SPEC1_W16_ROWS",
     "TABLES",
@@ -80,6 +76,12 @@ __all__ = [
     "TILE",
     "TILE_VALUES",
     "UNFOLDED_MAGIC_BIAS_BITS",
+    "Codebook",
+    "CodebookTable",
+    "HashMaskRow",
+    "Int8WeightScale",
+    "Pair1Row",
+    "Rate",
     "Window",
     "decode_hash_mask",
     "decode_mcg",
