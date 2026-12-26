@@ -44,29 +44,37 @@ assert int(biased_u16.min()) >= 0x3581 and int(biased_u16.max()) <= 0x367F
 
 ## Choosing a PAIR1 table
 
-Python and `bento quant` now use `pair1-v2` by default for PAIR1. I searched W16 at K1 through K1.5 and W18 at K3 through K5. K1.625 through K2.875 keep their original constants.
+Python and `bento quant` still default to `pair1-v2`. Choose `pair1-w18-v3` for W18 from K2. It has nine new rows through K3 and keeps the v2 rows above K3.
+
+Compare [decode speed](blog/stq-pair1.md#decode-speed), [quality](blog/stq-pair1.md#quality) and [encode cost](blog/stq-pair1.md#encode-cost) on the same K1 to K5 grid.
 
 | Table | Digest | W16 | W18 |
 |---|---|---|---|
 | `pair1-w16-v1` | `c089b4eb` | K1.5 to K4 | K2.75 to K4 |
 | `pair1-v2` | `8ce0c41f` | K1 to K2.875 | K2.75 to K5 |
+| `pair1-w18-v3` | `9ed5fd49` | Unsupported | K2 to K5 |
 
-Rates step by 0.125 bits per weight. Both encoders switch to W18 at K3. Asking for W16 at K3 through K4 without naming a table selects the original W16 rows.
+Rates step by 0.125 bits per weight. The default switches to W18 at K3. Asking for W16 at K3 through K4 without naming a table selects the original W16 rows. With v3, omit the window or pass `window=18`.
 
 ```python
-from stq_codec import Rate
+import numpy as np
+from stq_codec import Rate, decode_tile, encode_tile, int8_weight_scale
 
-rate = Rate.from_k(5)
-packed = encode_tile(tile, rate)
-weights = decode_tile(packed, rate, as_float=True)
-scale = int8_weight_scale("pair1", rate)
+tile = np.random.default_rng(0).standard_normal((16, 16)).astype(np.float32)
+rate = Rate.from_k(2.5)
+table = "pair1-w18-v3"
+packed = encode_tile(tile, rate, table=table)
+weights = decode_tile(packed, rate, table=table, as_float=True)
+scale = int8_weight_scale("pair1", rate, table=table)
 ```
 
-On the newly searched rows, both encoders limit each search target to ±11 and treat NaN as zero. This keeps one outlier from saturating the FP16 path costs for an entire tile. The input array stays untouched.
+In [Bento and Sushi](https://github.com/beamivalice/sushi/pull/1570), use `--codebook pair1 --codebook-table pair1-w18-v3 --k 2.5` for a tensor or `--expert-codebook pair1 --expert-codebook-table pair1-w18-v3 --experts-k 2.5` for routed experts.
+
+On v3 and the newly searched v2 rows, both encoders limit each search target to ±11 and treat NaN as zero. This keeps one outlier from saturating the FP16 path costs for an entire tile. The input array stays untouched.
 
 **Reading existing data**
 
-Keep the table and window with raw tiles. The same bytes at K1.5, for example, now decode to different weights. For older tiles pass `table="pair1-w16-v1"` and the original window. When reading a Bento file, use each tensor's `table`, `window` and `n` from `stq_tensors`. The same arguments work with `reconstruct_inner` and `reconstruct_public`. The latter follows the FP32 accumulation order in `bento dequant` so the final FP16 rounding agrees.
+Keep the table and window with raw tiles. At K3, v2 and v3 both use W18 but decode the same bytes to different weights. For older tiles pass `table="pair1-w16-v1"` and the original window. When reading a Bento file, use each tensor's `table`, `window` and `n` from `stq_tensors`. The same arguments work with `reconstruct_inner` and `reconstruct_public`. The latter follows the FP32 accumulation order in `bento dequant` so the final FP16 rounding agrees.
 
 ## Verify Lean 4 Proofs
 

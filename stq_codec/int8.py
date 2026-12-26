@@ -42,7 +42,7 @@ class Int8WeightScale:
 def pair1_mask_ceiling(row: Pair1Row) -> float:
     """Exact O(1) bitmask magnitude ceiling ``max(|h_lo + h_hi|) * scale`` for a PAIR1 row.
 
-    The masks determine this bound independently of the active window width.
+    A finite window need not contain a codeword that reaches the bound.
     """
     scale_h = np.float16(row.scale)
     m0_lo = np.uint16(row.mask0 & 0x7FFF).view(np.float16)

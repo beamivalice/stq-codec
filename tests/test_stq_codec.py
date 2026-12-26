@@ -46,6 +46,7 @@ def test_pinned_table_digests() -> None:
     expected = {
         "pair1-w16-v1": "c089b4eb",
         "pair1-v2": "8ce0c41f",
+        "pair1-w18-v3": "9ed5fd49",
         "spec1-w15": "37f72431",
         "spec1-w16": "a8acacfc",
     }
